@@ -1392,3 +1392,417 @@ async fn test_inventory_permissions_enforced_at_core_level_and_financial_masking
         "JSON serializado de unidades para técnico não pode expor custo de aquisição"
     );
 }
+
+#[tokio::test]
+async fn test_inventory_audit_log_transactional_and_financial_free() {
+    let (app_state, _guard, tenant_id, owner_session, _db_path) = setup_real_app_state().await;
+
+    // 1. Cria marca, categoria e modelo serializado
+    let brand = app_state
+        .services
+        .create_brand(
+            &owner_session,
+            &eventrent_core::domain::catalog::CreateBrandInput {
+                name: "Audit Brand".to_string(),
+                active: true,
+            },
+        )
+        .await
+        .unwrap();
+
+    let cat = app_state
+        .services
+        .create_category(
+            &owner_session,
+            &eventrent_core::domain::catalog::CreateCategoryInput {
+                name: "Audit Category".to_string(),
+                parent_id: None,
+                description: None,
+                active: true,
+                sort_order: 0,
+            },
+        )
+        .await
+        .unwrap();
+
+    let model = app_state
+        .services
+        .create_equipment_model(
+            &owner_session,
+            &eventrent_core::CreateEquipmentModelInput {
+                category_id: cat.id.clone(),
+                brand_id: Some(brand.id.clone()),
+                name: "Audit Model".to_string(),
+                model_code: Some("AUD-01".to_string()),
+                sku: None,
+                ean: None,
+                ncm: None,
+                description: None,
+                control_mode: eventrent_core::ControlMode::Serialized,
+                weight_kg: None,
+                length_cm: None,
+                width_cm: None,
+                height_cm: None,
+                power_watts: None,
+                voltage: None,
+                amperage: None,
+                requires_case: false,
+                units_per_case: None,
+                daily_rate_cents: Some(10000),
+                replacement_value_cents: Some(80000),
+                cost_price_cents: Some(50000),
+                active: true,
+                attribute_values: vec![],
+            },
+        )
+        .await
+        .unwrap();
+
+    // 2. Criação de depósito
+    let wh_a = app_state
+        .services
+        .create_warehouse(
+            &owner_session,
+            &eventrent_core::domain::inventory::CreateWarehouseInput {
+                name: "Depósito Audit A".to_string(),
+                code: "WHA-AUD".to_string(),
+                description: None,
+                address_line1: None,
+                address_line2: None,
+                city: None,
+                state: None,
+                postal_code: None,
+                is_default: Some(false),
+            },
+        )
+        .await
+        .unwrap();
+
+    // 3. Atualização de depósito
+    let wh_a_updated = app_state
+        .services
+        .update_warehouse(
+            &owner_session,
+            &wh_a.id,
+            &eventrent_core::domain::inventory::UpdateWarehouseInput {
+                expected_updated_at: wh_a.updated_at.clone(),
+                name: "Depósito Audit A Renomeado".to_string(),
+                code: "WHA-AUD".to_string(),
+                description: None,
+                address_line1: None,
+                address_line2: None,
+                city: None,
+                state: None,
+                postal_code: None,
+                active: None,
+            },
+        )
+        .await
+        .unwrap();
+
+    // 4. Desativação de depósito
+    let wh_a_deactivated = app_state
+        .services
+        .update_warehouse(
+            &owner_session,
+            &wh_a.id,
+            &eventrent_core::domain::inventory::UpdateWarehouseInput {
+                expected_updated_at: wh_a_updated.updated_at.clone(),
+                name: wh_a_updated.name.clone(),
+                code: "WHA-AUD".to_string(),
+                description: None,
+                address_line1: None,
+                address_line2: None,
+                city: None,
+                state: None,
+                postal_code: None,
+                active: Some(false),
+            },
+        )
+        .await
+        .unwrap();
+
+    // 5. Reativação de depósito
+    let wh_a_reactivated = app_state
+        .services
+        .update_warehouse(
+            &owner_session,
+            &wh_a.id,
+            &eventrent_core::domain::inventory::UpdateWarehouseInput {
+                expected_updated_at: wh_a_deactivated.updated_at.clone(),
+                name: wh_a_deactivated.name.clone(),
+                code: "WHA-AUD".to_string(),
+                description: None,
+                address_line1: None,
+                address_line2: None,
+                city: None,
+                state: None,
+                postal_code: None,
+                active: Some(true),
+            },
+        )
+        .await
+        .unwrap();
+
+    // 6. Criação de depósito B e definição de padrão
+    let wh_b = app_state
+        .services
+        .create_warehouse(
+            &owner_session,
+            &eventrent_core::domain::inventory::CreateWarehouseInput {
+                name: "Depósito Audit B".to_string(),
+                code: "WHB-AUD".to_string(),
+                description: None,
+                address_line1: None,
+                address_line2: None,
+                city: None,
+                state: None,
+                postal_code: None,
+                is_default: Some(false),
+            },
+        )
+        .await
+        .unwrap();
+
+    app_state
+        .services
+        .set_default_warehouse(&owner_session, &wh_b.id)
+        .await
+        .unwrap();
+
+    // 7. Exclusão de depósito A (não padrão e sem unidades)
+    app_state
+        .services
+        .delete_warehouse(&owner_session, &wh_a_reactivated.id)
+        .await
+        .unwrap();
+
+    // 8. Criação de unidade física com valores financeiros (custo e nota)
+    let unit_1 = app_state
+        .services
+        .create_equipment_unit(
+            &owner_session,
+            &eventrent_core::domain::inventory::CreateEquipmentUnitInput {
+                equipment_model_id: model.model.id.clone(),
+                warehouse_id: Some(wh_b.id.clone()),
+                serial_number: Some("AUD-SN-001".to_string()),
+                physical_condition: Some(eventrent_core::domain::inventory::PhysicalCondition::New),
+                notes: Some("Unidade para auditoria".to_string()),
+                acquisition_date: Some("2026-11-28".to_string()),
+                warranty_expires_at: None,
+                acquisition_cost_cents: Some(199900),
+                supplier_id: None,
+                invoice_number: Some("NF-AUD-SECRET-888".to_string()),
+                origin: None,
+                return_by: None,
+                usage_hours: None,
+                location_note: None,
+            },
+        )
+        .await
+        .unwrap();
+
+    // 9. Atualização de unidade física (mudança de status e campos financeiros)
+    let unit_1_updated = app_state
+        .services
+        .update_equipment_unit(
+            &owner_session,
+            &unit_1.id,
+            &eventrent_core::domain::inventory::UpdateEquipmentUnitInput {
+                expected_updated_at: unit_1.updated_at.clone(),
+                warehouse_id: None,
+                serial_number: Some("AUD-SN-001-MOD".to_string()),
+                status: Some(eventrent_core::domain::inventory::UnitStatus::Maintenance),
+                physical_condition: Some(
+                    eventrent_core::domain::inventory::PhysicalCondition::Good,
+                ),
+                notes: Some("Enviado para manutenção preventiva".to_string()),
+                acquisition_date: None,
+                warranty_expires_at: None,
+                acquisition_cost_cents: Some(188800),
+                supplier_id: None,
+                invoice_number: Some("NF-AUD-SECRET-999".to_string()),
+                origin: None,
+                return_by: None,
+                usage_hours: None,
+                location_note: None,
+                active: None,
+                status_change_reason: Some("Manutenção preventiva regular".to_string()),
+            },
+        )
+        .await
+        .unwrap();
+
+    // 10. Baixa patrimonial (decommission)
+    let unit_1_decommissioned = app_state
+        .services
+        .decommission_equipment_unit(
+            &owner_session,
+            &unit_1.id,
+            &eventrent_core::domain::inventory::DecommissionEquipmentUnitInput {
+                expected_updated_at: unit_1_updated.updated_at.clone(),
+                reason: "Equipamento danificado irreparavelmente no transporte".to_string(),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        unit_1_decommissioned.status,
+        eventrent_core::domain::inventory::UnitStatus::Decommissioned
+    );
+
+    // 11. Criação e exclusão (<24h) de unidade física por engano
+    let unit_2 = app_state
+        .services
+        .create_equipment_unit(
+            &owner_session,
+            &eventrent_core::domain::inventory::CreateEquipmentUnitInput {
+                equipment_model_id: model.model.id.clone(),
+                warehouse_id: Some(wh_b.id.clone()),
+                serial_number: Some("AUD-SN-MISTAKE".to_string()),
+                physical_condition: Some(eventrent_core::domain::inventory::PhysicalCondition::New),
+                notes: Some("Cadastrada por engano".to_string()),
+                acquisition_date: None,
+                warranty_expires_at: None,
+                acquisition_cost_cents: None,
+                supplier_id: None,
+                invoice_number: None,
+                origin: None,
+                return_by: None,
+                usage_hours: None,
+                location_note: None,
+            },
+        )
+        .await
+        .unwrap();
+
+    app_state
+        .services
+        .delete_equipment_unit(&owner_session, &unit_2.id)
+        .await
+        .unwrap();
+
+    // 12. Movimento avulso de quantidade em modelo a granel (quantity)
+    let bulk_model = app_state
+        .services
+        .create_equipment_model(
+            &owner_session,
+            &eventrent_core::CreateEquipmentModelInput {
+                category_id: cat.id.clone(),
+                brand_id: Some(brand.id.clone()),
+                name: "Audit Bulk Model (Cabos)".to_string(),
+                model_code: Some("CAB-01".to_string()),
+                sku: None,
+                ean: None,
+                ncm: None,
+                description: None,
+                control_mode: eventrent_core::ControlMode::Quantity,
+                weight_kg: None,
+                length_cm: None,
+                width_cm: None,
+                height_cm: None,
+                power_watts: None,
+                voltage: None,
+                amperage: None,
+                requires_case: false,
+                units_per_case: None,
+                daily_rate_cents: Some(1000),
+                replacement_value_cents: Some(5000),
+                cost_price_cents: Some(2500),
+                active: true,
+                attribute_values: vec![],
+            },
+        )
+        .await
+        .unwrap();
+
+    let mov_input = eventrent_core::domain::inventory::RecordStockMovementInput {
+        equipment_model_id: bulk_model.model.id.clone(),
+        equipment_unit_id: None,
+        from_warehouse_id: None,
+        to_warehouse_id: Some(wh_b.id.clone()),
+        movement_type: eventrent_core::domain::inventory::StockMovementType::PurchaseIn,
+        quantity: 5,
+        reason: "Entrada avulsa para auditoria".to_string(),
+        reference_id: None,
+    };
+    app_state
+        .services
+        .record_stock_movement(&owner_session, &mov_input)
+        .await
+        .unwrap();
+
+    // 13. Verificação do AuditLog: todos os registros existem
+    let logs = app_state
+        .services
+        .stores
+        .audit
+        .list_by_tenant(&tenant_id, 200)
+        .await
+        .unwrap();
+
+    let has_action = |act: &str| logs.iter().any(|l| l.action == act);
+    assert!(
+        has_action("inventory.warehouse.created"),
+        "Deve conter audit de warehouse.created"
+    );
+    assert!(
+        has_action("inventory.warehouse.updated"),
+        "Deve conter audit de warehouse.updated"
+    );
+    assert!(
+        has_action("inventory.warehouse.deactivated"),
+        "Deve conter audit de warehouse.deactivated"
+    );
+    assert!(
+        has_action("inventory.warehouse.activated"),
+        "Deve conter audit de warehouse.activated"
+    );
+    assert!(
+        has_action("inventory.warehouse.default_set"),
+        "Deve conter audit de warehouse.default_set"
+    );
+    assert!(
+        has_action("inventory.warehouse.deleted"),
+        "Deve conter audit de warehouse.deleted"
+    );
+    assert!(
+        has_action("inventory.equipment_unit.created"),
+        "Deve conter audit de unit.created"
+    );
+    assert!(
+        has_action("inventory.equipment_unit.updated"),
+        "Deve conter audit de unit.updated"
+    );
+    assert!(
+        has_action("inventory.equipment_unit.decommissioned"),
+        "Deve conter audit de unit.decommissioned"
+    );
+    assert!(
+        has_action("inventory.equipment_unit.deleted"),
+        "Deve conter audit de unit.deleted"
+    );
+    assert!(
+        has_action("inventory.stock_movement.recorded"),
+        "Deve conter audit de stock_movement.recorded"
+    );
+
+    // 14. Verificação R1 rigorosa: ausência absoluta de valores financeiros em TODOS os audit logs
+    for log in &logs {
+        assert!(
+            !log.summary.contains("199900") && !log.summary.contains("188800"),
+            "AuditLog summary não pode conter valores de custo numéricos: {}",
+            log.summary
+        );
+        assert!(
+            !log.summary.contains("NF-AUD-SECRET"),
+            "AuditLog summary não pode conter número de nota fiscal: {}",
+            log.summary
+        );
+        assert!(
+            !log.summary.contains("R$") && !log.summary.contains('$'),
+            "AuditLog summary não pode conter cifras monetárias: {}",
+            log.summary
+        );
+    }
+}

@@ -6,7 +6,7 @@ use crate::domain::inventory::*;
 use crate::domain::permission::{PERM_INVENTORY_MANAGE, PERM_INVENTORY_READ};
 use crate::domain::user::SessionInfo;
 use crate::error::{CoreError, Result};
-use crate::services::CoreServices;
+use crate::services::{build_audit_entry, CoreServices};
 
 impl CoreServices {
     // ==========================================
@@ -89,6 +89,17 @@ impl CoreServices {
                         .await?;
                 }
                 stores.inventory().create_warehouse(&wh).await?;
+
+                let audit = build_audit_entry(
+                    &session.tenant_id,
+                    Some(&session.user_id),
+                    "inventory.warehouse.created",
+                    "warehouse",
+                    &wh.id,
+                    &format!("Depósito '{}' ({}) criado", wh.name, wh.code),
+                );
+                stores.audit().append(&audit).await?;
+
                 Ok(())
             })
         })
@@ -143,6 +154,7 @@ impl CoreServices {
                     }
                 }
 
+                let was_active = existing.active;
                 let mut updated = existing;
                 updated.name = inp.name.trim().to_string();
                 updated.code = new_code;
@@ -158,6 +170,27 @@ impl CoreServices {
                 updated.updated_at = Utc::now().to_rfc3339();
 
                 stores.inventory().update_warehouse(&updated).await?;
+
+                let action = if updated.active != was_active {
+                    if updated.active {
+                        "inventory.warehouse.activated"
+                    } else {
+                        "inventory.warehouse.deactivated"
+                    }
+                } else {
+                    "inventory.warehouse.updated"
+                };
+
+                let audit = build_audit_entry(
+                    &session.tenant_id,
+                    Some(&session.user_id),
+                    action,
+                    "warehouse",
+                    &updated.id,
+                    &format!("Depósito '{}' ({}) atualizado", updated.name, updated.code),
+                );
+                stores.audit().append(&audit).await?;
+
                 Ok(updated)
             })
         })
@@ -190,7 +223,19 @@ impl CoreServices {
                 stores
                     .inventory()
                     .set_default_warehouse(&session.tenant_id, &wh_id)
-                    .await
+                    .await?;
+
+                let audit = build_audit_entry(
+                    &session.tenant_id,
+                    Some(&session.user_id),
+                    "inventory.warehouse.default_set",
+                    "warehouse",
+                    &wh_id,
+                    &format!("Depósito '{}' ({}) definido como padrão", wh.name, wh.code),
+                );
+                stores.audit().append(&audit).await?;
+
+                Ok(())
             })
         })
         .await
@@ -253,7 +298,19 @@ impl CoreServices {
                 stores
                     .inventory()
                     .delete_warehouse(&session.tenant_id, &wh_id)
-                    .await
+                    .await?;
+
+                let audit = build_audit_entry(
+                    &session.tenant_id,
+                    Some(&session.user_id),
+                    "inventory.warehouse.deleted",
+                    "warehouse",
+                    &wh_id,
+                    &format!("Depósito '{}' ({}) excluído", wh.name, wh.code),
+                );
+                stores.audit().append(&audit).await?;
+
+                Ok(())
             })
         })
         .await
@@ -487,7 +544,7 @@ impl CoreServices {
                         equipment_model_id: inp.equipment_model_id.clone(),
                         equipment_unit_id: Some(unit_id),
                         from_warehouse_id: None,
-                        to_warehouse_id: Some(warehouse_id),
+                        to_warehouse_id: Some(warehouse_id.clone()),
                         movement_type: StockMovementType::PurchaseIn,
                         quantity: 1,
                         reason: format!(
@@ -500,6 +557,28 @@ impl CoreServices {
 
                     stores.inventory().create_unit(&unit).await?;
                     stores.inventory().record_stock_movement(&movement).await?;
+
+                    let financial_note = if unit.acquisition_cost_cents.is_some()
+                        || unit.supplier_id.is_some()
+                        || unit.invoice_number.is_some()
+                    {
+                        " (campos financeiros registrados)"
+                    } else {
+                        ""
+                    };
+
+                    let audit = build_audit_entry(
+                        &session.tenant_id,
+                        Some(&session.user_id),
+                        "inventory.equipment_unit.created",
+                        "equipment_unit",
+                        &unit.id,
+                        &format!(
+                            "Unidade '{}' (tag: {}) criada para o modelo '{}' no depósito '{}'{}",
+                            unit.id, unit.patrimony_tag, model.name, warehouse_id, financial_note
+                        ),
+                    );
+                    stores.audit().append(&audit).await?;
 
                     Ok(unit)
                 })
@@ -617,6 +696,9 @@ impl CoreServices {
                     }
 
                     let now = Utc::now().to_rfc3339();
+                    let old_cost = existing.acquisition_cost_cents;
+                    let old_supplier = existing.supplier_id.clone();
+                    let old_invoice = existing.invoice_number.clone();
                     let mut updated = existing;
                     updated.warehouse_id = new_warehouse_id.clone();
                     if let Some(ref sn) = inp.serial_number {
@@ -721,6 +803,41 @@ impl CoreServices {
                         stores.inventory().record_stock_movement(&status_mov).await?;
                     }
 
+                    let financial_changed = old_cost != updated.acquisition_cost_cents
+                        || old_supplier != updated.supplier_id
+                        || old_invoice != updated.invoice_number;
+
+                    let financial_note = if financial_changed {
+                        " (campos financeiros alterados)"
+                    } else {
+                        ""
+                    };
+
+                    let status_note = if old_status != updated.status {
+                        format!(" Status alterado de {:?} para {:?}.", old_status, updated.status)
+                    } else {
+                        String::new()
+                    };
+
+                    let wh_note = if old_warehouse_id != updated.warehouse_id {
+                        format!(" Transferida para depósito '{}'.", updated.warehouse_id)
+                    } else {
+                        String::new()
+                    };
+
+                    let audit = build_audit_entry(
+                        &session.tenant_id,
+                        Some(&session.user_id),
+                        "inventory.equipment_unit.updated",
+                        "equipment_unit",
+                        &updated.id,
+                        &format!(
+                            "Unidade '{}' (tag: {}) atualizada.{}{}{}",
+                            updated.id, updated.patrimony_tag, status_note, wh_note, financial_note
+                        ),
+                    );
+                    stores.audit().append(&audit).await?;
+
                     Ok(updated)
                 })
             })
@@ -801,6 +918,21 @@ impl CoreServices {
                     };
                     stores.inventory().record_stock_movement(&decommission_mov).await?;
 
+                    let audit = build_audit_entry(
+                        &session.tenant_id,
+                        Some(&session.user_id),
+                        "inventory.equipment_unit.decommissioned",
+                        "equipment_unit",
+                        &updated.id,
+                        &format!(
+                            "Unidade '{}' (tag: {}) baixada do estoque ativo. Motivo: {}",
+                            updated.id,
+                            updated.patrimony_tag,
+                            inp.reason.trim()
+                        ),
+                    );
+                    stores.audit().append(&audit).await?;
+
                     Ok(updated)
                 })
             })
@@ -870,6 +1002,19 @@ impl CoreServices {
                 };
                 stores.inventory().record_stock_movement(&reverse_mov).await?;
                 stores.inventory().delete_unit(&session.tenant_id, &uid).await?;
+
+                let audit = build_audit_entry(
+                    &session.tenant_id,
+                    Some(&session.user_id),
+                    "inventory.equipment_unit.deleted",
+                    "equipment_unit",
+                    &unit.id,
+                    &format!(
+                        "Unidade '{}' (tag: {}) excluída por engano de cadastro recente",
+                        unit.id, unit.patrimony_tag
+                    ),
+                );
+                stores.audit().append(&audit).await?;
 
                 Ok(())
             })
@@ -1048,6 +1193,24 @@ impl CoreServices {
                 };
 
                 stores.inventory().record_stock_movement(&movement).await?;
+
+                let audit = build_audit_entry(
+                    &session.tenant_id,
+                    Some(&session.user_id),
+                    "inventory.stock_movement.recorded",
+                    "stock_movement",
+                    &movement.id,
+                    &format!(
+                        "Movimento {:?} de {} unidade(s) do modelo '{}' registrado. Origem: {:?}, Destino: {:?}",
+                        movement.movement_type,
+                        movement.quantity,
+                        model.name,
+                        movement.from_warehouse_id,
+                        movement.to_warehouse_id
+                    ),
+                );
+                stores.audit().append(&audit).await?;
+
                 Ok(movement)
             })
         })
