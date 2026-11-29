@@ -484,9 +484,11 @@ impl EquipmentUnitCursor {
         }
     }
 
-    pub fn encode(&self) -> String {
-        let json = serde_json::to_string(self).unwrap_or_default();
-        URL_SAFE_NO_PAD.encode(json.as_bytes())
+    pub fn encode(&self) -> Result<String> {
+        let json = serde_json::to_string(self).map_err(|e| {
+            CoreError::Internal(format!("Falha ao codificar cursor de paginação: {e}"))
+        })?;
+        Ok(URL_SAFE_NO_PAD.encode(json.as_bytes()))
     }
 
     pub fn decode(cursor_str: &str) -> Result<Self> {
@@ -1089,5 +1091,16 @@ mod tests {
             StockMovementType::parse("adjustment_out").unwrap(),
             StockMovementType::AdjustmentOut
         );
+
+        // Teste de codificação e decodificação do cursor de paginação
+        let cursor = EquipmentUnitCursor::new("EQ000123", "unit-uuid-456");
+        let encoded = cursor
+            .encode()
+            .expect("Codificação do cursor deve retornar Result::Ok");
+        assert!(!encoded.is_empty());
+        let decoded =
+            EquipmentUnitCursor::decode(&encoded).expect("Decodificação do cursor deve ser válida");
+        assert_eq!(decoded.patrimony_tag, "EQ000123");
+        assert_eq!(decoded.id, "unit-uuid-456");
     }
 }

@@ -566,13 +566,17 @@ impl InventoryStore for SqliteStore {
         }
 
         let next_cursor = if has_more {
-            items.last().map(|i| {
-                eventrent_core::domain::inventory::EquipmentUnitCursor::new(
-                    &i.unit.patrimony_tag,
-                    &i.unit.id,
+            if let Some(i) = items.last() {
+                Some(
+                    eventrent_core::domain::inventory::EquipmentUnitCursor::new(
+                        &i.unit.patrimony_tag,
+                        &i.unit.id,
+                    )
+                    .encode()?,
                 )
-                .encode()
-            })
+            } else {
+                None
+            }
         } else {
             None
         };
