@@ -33,7 +33,6 @@ export const StockMovementTypeSchema = z.enum([
   "status_change",
   "loss_out",
   "decommission_out",
-  "adjustment",
   "adjustment_in",
   "adjustment_out",
   "recovery_in",

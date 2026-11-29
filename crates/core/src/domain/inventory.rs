@@ -122,7 +122,6 @@ pub enum StockMovementType {
     StatusChange,
     LossOut,
     DecommissionOut,
-    Adjustment,
     AdjustmentIn,
     AdjustmentOut,
     RecoveryIn,
@@ -138,7 +137,6 @@ impl StockMovementType {
             Self::StatusChange => "status_change",
             Self::LossOut => "loss_out",
             Self::DecommissionOut => "decommission_out",
-            Self::Adjustment => "adjustment",
             Self::AdjustmentIn => "adjustment_in",
             Self::AdjustmentOut => "adjustment_out",
             Self::RecoveryIn => "recovery_in",
@@ -154,7 +152,6 @@ impl StockMovementType {
             "status_change" => Ok(Self::StatusChange),
             "loss_out" => Ok(Self::LossOut),
             "decommission_out" => Ok(Self::DecommissionOut),
-            "adjustment" => Ok(Self::Adjustment),
             "adjustment_in" => Ok(Self::AdjustmentIn),
             "adjustment_out" => Ok(Self::AdjustmentOut),
             "recovery_in" => Ok(Self::RecoveryIn),
@@ -229,13 +226,6 @@ pub fn calculate_stock_balance_effect(
         StockMovementType::AdjustmentOut => {
             if has_from_wh {
                 effect.from_on_hand_delta = -qty;
-            }
-        }
-        StockMovementType::Adjustment => {
-            if has_from_wh && !has_to_wh {
-                effect.from_on_hand_delta = -qty;
-            } else if has_to_wh {
-                effect.to_on_hand_delta = qty;
             }
         }
         StockMovementType::StatusChange => {
@@ -762,13 +752,6 @@ pub fn validate_stock_movement_input(
         StockMovementType::StatusChange => {
             // Mudança de status não exige transferência entre depósitos diferentes
         }
-        StockMovementType::Adjustment => {
-            if from_wh.is_none() && to_wh.is_none() {
-                return Err(CoreError::Validation(
-                    "Ajuste de inventário exige informar ao menos um depósito.".to_string(),
-                ));
-            }
-        }
         StockMovementType::AdjustmentIn => {
             if to_wh.is_none() {
                 return Err(CoreError::Validation(
@@ -1095,5 +1078,16 @@ mod tests {
         );
         assert_eq!(eff.from_on_hand_delta, 0);
         assert_eq!(eff.from_maintenance_delta, 0);
+
+        // Parsing de tipos de movimento: adjustment legado é rejeitado
+        assert!(StockMovementType::parse("adjustment").is_err());
+        assert_eq!(
+            StockMovementType::parse("adjustment_in").unwrap(),
+            StockMovementType::AdjustmentIn
+        );
+        assert_eq!(
+            StockMovementType::parse("adjustment_out").unwrap(),
+            StockMovementType::AdjustmentOut
+        );
     }
 }

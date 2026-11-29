@@ -300,14 +300,16 @@
         from_warehouse_id:
           movType === "transfer_out" ||
           movType === "loss_out" ||
-          movType === "decommission_out"
+          movType === "decommission_out" ||
+          movType === "adjustment_out"
             ? movFromWarehouseId || undefined
             : undefined,
         to_warehouse_id:
           movType === "purchase_in" ||
           movType === "return_in" ||
           movType === "transfer_in" ||
-          movType === "adjustment"
+          movType === "recovery_in" ||
+          movType === "adjustment_in"
             ? movToWarehouseId || undefined
             : undefined,
       };
@@ -374,8 +376,12 @@
         return { label: "Transferência (Entrada)", variant: "outline" };
       case "status_change":
         return { label: "Mudança de Status", variant: "secondary" };
-      case "adjustment":
-        return { label: "Ajuste de Balanço", variant: "secondary" };
+      case "adjustment_in":
+        return { label: "Ajuste (Entrada)", variant: "default" };
+      case "adjustment_out":
+        return { label: "Ajuste (Saída)", variant: "destructive" };
+      case "recovery_in":
+        return { label: "Recuperação", variant: "default" };
       case "loss_out":
         return { label: "Baixa / Perda", variant: "destructive" };
       case "decommission_out":
@@ -796,7 +802,9 @@
           <option value="rental_out">Saída para Evento / Locação</option>
           <option value="return_in">Retorno de Evento</option>
           <option value="transfer_out">Transferência entre Galpões</option>
-          <option value="adjustment">Ajuste de Balanço / Inventário</option>
+          <option value="adjustment_in">Ajuste de Balanço (Entrada)</option>
+          <option value="adjustment_out">Ajuste de Balanço (Saída)</option>
+          <option value="recovery_in">Recuperação de Perda</option>
           <option value="maintenance_out">Envio para Manutenção</option>
           <option value="maintenance_in">Retorno de Manutenção</option>
           <option value="loss_out">Baixa / Perda / Extravio</option>
@@ -1273,7 +1281,8 @@
         >
           <option value="purchase_in">Entrada por Compra</option>
           <option value="transfer_out">Transferência entre Galpões</option>
-          <option value="adjustment">Ajuste de Balanço / Inventário</option>
+          <option value="adjustment_in">Ajuste de Balanço (Entrada)</option>
+          <option value="adjustment_out">Ajuste de Balanço (Saída)</option>
           <option value="loss_out">Baixa / Perda / Extravio</option>
         </select>
       </div>
@@ -1328,7 +1337,7 @@
           </select>
         </div>
       </div>
-    {:else if movType === "purchase_in" || movType === "adjustment"}
+    {:else if movType === "purchase_in" || movType === "adjustment_in"}
       <div class="space-y-1">
         <label for="mov-dest-wh" class="text-xs font-medium text-foreground">
           Depósito de Destino *
@@ -1344,7 +1353,7 @@
           {/each}
         </select>
       </div>
-    {:else if movType === "loss_out"}
+    {:else if movType === "loss_out" || movType === "adjustment_out"}
       <div class="space-y-1">
         <label for="mov-orig-wh" class="text-xs font-medium text-foreground">
           Depósito de Origem *

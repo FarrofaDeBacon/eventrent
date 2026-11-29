@@ -178,13 +178,14 @@
         from_warehouse_id:
           movType === "transfer_out" ||
           movType === "loss_out" ||
-          movType === "decommission_out"
+          movType === "decommission_out" ||
+          movType === "adjustment_out"
             ? movWarehouseId
             : undefined,
         to_warehouse_id:
           movType === "purchase_in" ||
           movType === "return_in" ||
-          movType === "adjustment"
+          movType === "adjustment_in"
             ? movWarehouseId
             : undefined,
         movement_type: movType,
@@ -704,7 +705,12 @@
         >
         <option value="return_in">Retorno / Devolução (Aumenta Estoque)</option>
         <option value="transfer_out">Transferência entre Depósitos</option>
-        <option value="adjustment">Ajuste de Inventário / Contagem</option>
+        <option value="adjustment_in"
+          >Ajuste de Entrada (Inventário Positivo)</option
+        >
+        <option value="adjustment_out"
+          >Ajuste de Saída (Inventário Negativo)</option
+        >
         <option value="maintenance_out"
           >Envio para Manutenção (Reduz Estoque)</option
         >

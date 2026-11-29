@@ -134,7 +134,6 @@ CREATE TABLE stock_movement (
         'status_change',
         'loss_out',
         'decommission_out',
-        'adjustment',
         'adjustment_in',
         'adjustment_out'
     )),
