@@ -703,6 +703,164 @@ Em resposta ao veredito formal de revisão do PR #14, foram implementadas as cor
 
 ---
 
+## 3.4. Revisão Formal FASE 2B-rev4: Prova de Saldo, Pares de Conciliação e Refinamentos Finais
+
+Em atendimento ao veredito de revisão formal do PR #14 (FASE 2B-rev4), foram implementadas as correções de integridade, prova matemática de saldo e isolamento de contratos:
+
+### R3. Remoção do Tipo Legado `Adjustment` (Commit `a21bbc7`)
+- **Remoção**: `StockMovementType::Adjustment` completamente eliminado no Rust (`crates/core/src/domain/inventory.rs`), SQL (`0011_inventory.sql`), Zod (`inventory.ts`) e interface Svelte, mantendo exclusivamente as variantes explícitas e auditáveis `AdjustmentIn` e `AdjustmentOut`.
+
+### R4. Visibilidade Financeira Baseada Estritamente em Permissões (Commit `020a991`)
+- **Desacoplamento**: As funções `can_view_financials` e `can_manage_financials` em `crates/core/src/domain/inventory.rs` agora avaliam exclusivamente `session.has_permission("finance:read")` e `session.has_permission("finance:manage")`, sem acoplamento a nomes de perfis ou papéis no código.
+- **Prova Automatizada**: Teste em `src-tauri/src/session_lifecycle_tests.rs` validando perfis personalizados e proprietário.
+
+### R6. Paginação: Cursor::encode Devolve `Result` (Commit `604debf`)
+- **Robustez**: `EquipmentUnitCursor::encode(&self) -> Result<String>` substitui `unwrap_or_default()`, propagando erros de serialização de forma explícita com o operador `?`.
+- **Prova Automatizada**: Teste unitário em `crates/core/src/domain/inventory.rs`.
+
+### R7. Isolamento de Formatação Patrimonial via Trait (Commit `d704a27`)
+- **Extensibilidade**: Definida a trait `PatrimonyTagFormatter` e a implementação padrão `DefaultPatrimonyTagFormatter`, isolando o formato `EQ000000` em um contrato de domínio testável e substituível.
+
+### R5. Validação de Formato, Coerência de Datas e Rejeição de Caracteres Invisíveis (Commit `9ca48d2`)
+- **Validação Rigorosa**: Função `parse_iso_date` garante estritamente formato `AAAA-MM-DD` com calendário real (rejeitando ex: `"2026-02-30"`). `validate_inventory_dates` assegura coerência temporal (`warranty_expires_at >= acquisition_date` e `return_by >= acquisition_date`).
+- **Sanitização**: `ensure_no_control_or_invisible_chars` e limites contados em caracteres unicode reais (`chars().count()`) aplicados em todos os campos de texto de depósitos, unidades e movimentações.
+- **Prova Automatizada**: Teste `test_inventory_date_and_invisible_chars_validation` em `crates/core/src/domain/inventory.rs`.
+
+### R2. Aplicação de Saldo no Store, Preenchimento Obrigatório de Status e Conciliação Completa (Commit `8b27c2b`)
+- **Obrigatoriedade de Status**: `previous_unit_status` e `new_unit_status` tornam-se de fornecimento obrigatório em mutações de unidades físicas (`StatusChange`, `RecoveryIn`, `LossOut` e `DecommissionOut`), validados no domínio e no serviço.
+- **Aplicação no Store**: `crates/store-sqlite/src/inventory.rs` aplica os efeitos da função pura canônica `calculate_stock_balance_effect` no livro-razão e no saldo agregado (`quantity_on_hand` e `quantity_maintenance`) tanto na origem quanto no destino.
+- **Trecho do Store (Aplicação do Efeito de Saldo no SQLite)**:
+
+<!-- prettier-ignore -->
+<!-- snippet: crates/store-sqlite/src/inventory.rs:726-809 -->
+```rust
+        // 2. Calcula efeitos matemáticos no saldo através da função pura canônica do ADR-0018
+        let effect = calculate_stock_balance_effect(
+            movement.movement_type,
+            movement.quantity,
+            movement.from_warehouse_id.is_some(),
+            movement.to_warehouse_id.is_some(),
+            movement.previous_unit_status,
+            movement.new_unit_status,
+        );
+
+        // A) Origem
+        if let Some(ref from_wh) = movement.from_warehouse_id {
+            if effect.from_on_hand_delta != 0 || effect.from_maintenance_delta != 0 {
+                let sb_id = Uuid::now_v7().to_string();
+                let q_upsert = sqlx::query(
+                    r#"
+                    INSERT INTO stock_balance (id, tenant_id, warehouse_id, equipment_model_id, quantity_on_hand, quantity_maintenance, min_quantity, updated_at)
+                    VALUES (?, ?, ?, ?, 0, 0, 0, ?)
+                    ON CONFLICT(tenant_id, warehouse_id, equipment_model_id) DO NOTHING
+                    "#,
+                )
+                .bind(&sb_id)
+                .bind(&movement.tenant_id)
+                .bind(from_wh)
+                .bind(&movement.equipment_model_id)
+                .bind(&now);
+                self.execute(q_upsert).await?;
+
+                let q_update_from = sqlx::query(
+                    r#"
+                    UPDATE stock_balance
+                    SET quantity_on_hand = quantity_on_hand + ?,
+                        quantity_maintenance = quantity_maintenance + ?,
+                        updated_at = ?
+                    WHERE tenant_id = ? AND warehouse_id = ? AND equipment_model_id = ?
+                    "#,
+                )
+                .bind(effect.from_on_hand_delta)
+                .bind(effect.from_maintenance_delta)
+                .bind(&now)
+                .bind(&movement.tenant_id)
+                .bind(from_wh)
+                .bind(&movement.equipment_model_id);
+                self.execute(q_update_from).await?;
+            }
+        }
+
+        // B) Destino
+        if let Some(ref to_wh) = movement.to_warehouse_id {
+            if effect.to_on_hand_delta != 0 || effect.to_maintenance_delta != 0 {
+                let sb_id = Uuid::now_v7().to_string();
+                let q_upsert = sqlx::query(
+                    r#"
+                    INSERT INTO stock_balance (id, tenant_id, warehouse_id, equipment_model_id, quantity_on_hand, quantity_maintenance, min_quantity, updated_at)
+                    VALUES (?, ?, ?, ?, 0, 0, 0, ?)
+                    ON CONFLICT(tenant_id, warehouse_id, equipment_model_id) DO NOTHING
+                    "#,
+                )
+                .bind(&sb_id)
+                .bind(&movement.tenant_id)
+                .bind(to_wh)
+                .bind(&movement.equipment_model_id)
+                .bind(&now);
+                self.execute(q_upsert).await?;
+
+                let q_update_to = sqlx::query(
+                    r#"
+                    UPDATE stock_balance
+                    SET quantity_on_hand = quantity_on_hand + ?,
+                        quantity_maintenance = quantity_maintenance + ?,
+                        updated_at = ?
+                    WHERE tenant_id = ? AND warehouse_id = ? AND equipment_model_id = ?
+                    "#,
+                )
+                .bind(effect.to_on_hand_delta)
+                .bind(effect.to_maintenance_delta)
+                .bind(&now)
+                .bind(&movement.tenant_id)
+                .bind(to_wh)
+                .bind(&movement.equipment_model_id);
+                self.execute(q_update_to).await?;
+            }
+        }
+
+```
+
+- **Trecho do Serviço (Preenchimento Obrigatório de Status em Alterações de Unidade)**:
+
+<!-- prettier-ignore -->
+<!-- snippet: crates/core/src/services/inventory.rs:836-859 -->
+```rust
+                        let final_reason = inp
+                            .status_change_reason
+                            .as_ref()
+                            .filter(|r| !r.trim().is_empty())
+                            .cloned()
+                            .unwrap_or(default_reason);
+
+                        let status_mov = StockMovement {
+                            id: Uuid::now_v7().to_string(),
+                            tenant_id: session.tenant_id.clone(),
+                            equipment_model_id: updated.equipment_model_id.clone(),
+                            equipment_unit_id: Some(updated.id.clone()),
+                            from_warehouse_id: from_wh,
+                            to_warehouse_id: to_wh,
+                            movement_type: m_type,
+                            quantity: 1,
+                            previous_unit_status: Some(old_status),
+                            new_unit_status: Some(target_status),
+                            reason: final_reason,
+                            reference_id: None,
+                            performed_by_user_id: session.user_id.clone(),
+                            created_at: now,
+                        };
+                        stores.inventory().record_stock_movement(&status_mov).await?;
+```
+
+- **Pares Adicionais no Teste Ponta a Ponta de Conciliação**:
+  O teste `test_inventory_balance_ledger_unit_count_reconciliation_and_all_state_pairs` em `src-tauri/src/session_lifecycle_tests.rs` foi expandido exercitando contra SQLite real os pares:
+  - `damaged -> lost`: Subtrai 1 de `quantity_on_hand`, mantendo `quantity_maintenance` inalterado.
+  - `damaged -> decommissioned`: Subtrai 1 de `quantity_on_hand`, mantendo `quantity_maintenance` inalterado.
+  - `maintenance -> lost`: Subtrai 1 de `quantity_on_hand` e decrementa 1 de `quantity_maintenance`.
+  - `maintenance -> decommissioned`: Subtrai 1 de `quantity_on_hand` e decrementa 1 de `quantity_maintenance`.
+  Comprovando 100% de conciliação simultânea entre o saldo agregado no banco, a soma algébrica do livro-razão imutável e a contagem física das unidades ativas por status.
+
+---
+
 ## 4. URLs Brutas (Raw URLs) Validadas com HTTP 200
 
 As URLs raw do commit de entrega com 40 dígitos são validadas pelo script `scripts/print-raw-urls.js`:
