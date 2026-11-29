@@ -657,6 +657,52 @@ pub async fn ensure_default_inventory(
 
 ---
 
+## 3.3. Revisão Formal FASE 2B-rev3: Resolução Completa das Falhas Apontadas
+
+Em resposta ao veredito formal de revisão do PR #14, foram implementadas as correções de arquitetura, integridade transacional e cobertura de testes distribuídas em commits atômicos específicos:
+
+### R1. Auditoria Transacional em Todas as Operações de Estoque (Commit `3b242a0`)
+- **Implementação**: Chamada `stores.audit().append(&build_audit_entry(...))` integrada atomicamente dentro da transação em todas as 9 operações de mutação do estoque (`create_warehouse`, `update_warehouse`, `set_default_warehouse`, `delete_warehouse`, `create_equipment_unit`, `update_equipment_unit`, `decommission_equipment_unit`, `delete_equipment_unit`, `record_stock_movement`).
+- **Sigilo**: Textos e detalhes auditados nunca expõem valores financeiros (custo de aquisição, nota fiscal).
+- **Prova Automatizada**: Teste `test_inventory_audit_log_transactional_and_financial_free` em `src-tauri/src/session_lifecycle_tests.rs`.
+
+### R2. Função Pura de Saldo, RecoveryIn, Manutenção e Conciliação (Commit `f7e5e9e`)
+- **Implementação**:
+  - Função pura `calculate_stock_balance_effect(mov_type, from_wh, to_wh, qty)` em `crates/core/src/domain/inventory.rs`.
+  - Novos tipos de movimentação: `RecoveryIn`, `AdjustmentIn`, `AdjustmentOut` adicionados em `StockMovementType`.
+  - Registro de `previous_unit_status` e `new_unit_status` no livro-razão em mudanças de status da unidade.
+  - Atualização estrita de `quantity_maintenance` nas transições de/para `Maintenance`.
+  - Resolução de recuperação de unidade perdida (`Lost` → `Available`) emitindo `RecoveryIn` e recompondo o saldo em estoque.
+- **Prova Automatizada**: Teste `test_inventory_balance_ledger_unit_count_reconciliation_and_all_state_pairs` cobrindo modelos serializados e quantitativos em `src-tauri/src/session_lifecycle_tests.rs`.
+
+### R3. Garantia de Saldo Nunca Negativo em Duas Camadas (Commit `f3f3485`)
+- **Implementação**:
+  - **Camada de Aplicação**: Validação no serviço `record_stock_movement` antes de qualquer persistência, rejeitando saídas com saldo insuficiente com `CoreError::Validation`.
+  - **Camada de Banco (SQLite)**: Triggers `trg_stock_balance_no_negative_update` e `trg_stock_balance_no_negative_insert` em `0011_inventory.sql` com `RAISE(ABORT, 'Saldo de estoque não pode ser negativo')` atuando como barreira intransponível contra bypass de serviço ou concorrência descontrolada.
+- **Prova Automatizada**: Testes `test_inventory_negative_balance_prevention_zero_balance_and_excess_transfer`, `test_inventory_negative_balance_concurrency_race_condition` e `test_inventory_database_trigger_blocks_negative_balance_when_service_bypassed` em `src-tauri/src/session_lifecycle_tests.rs`.
+
+### R4. Redação Financeira Centralizada e Validação de Mutação (Commit `0dbbd9a`)
+- **Implementação**:
+  - Centralização da redação: `sanitize_unit_financials` e `sanitize_model_financials` aplicadas em todas as saídas de leitura e mutação.
+  - Proteção contra gravação não autorizada: Usuários sem `finance:manage` são bloqueados com `CoreError::Forbidden` ao tentar informar campos financeiros (`acquisition_cost_cents`, `supplier_id`, `invoice_number`).
+- **Prova Automatizada**: Teste `test_inventory_financial_redaction_and_json_serialization_all_roles` com serialização JSON validando que strings de custo e NF nunca trafegam para Estoque e Técnico.
+
+### R5. Paginação por Tupla de Cursor e Busca com Escape (Commit `3894172`)
+- **Implementação**:
+  - Cursor composto `EquipmentUnitCursor` com tupla `(patrimony_tag, id)` codificado em Base64 URL Safe No-Pad, garantindo estabilidade e ordenação monotônica sem pulos ou repetições.
+  - Escape rigoroso de curingas LIKE (`%`, `_`, `\`) utilizando cláusula explícita `ESCAPE '\'`.
+  - Validação estrita de limites: máximo de 100 caracteres e 8 termos de busca (`validate_search_query_limits`), e clamp no limite de 500 registros.
+- **Prova Automatizada**: Teste `test_inventory_tuple_cursor_pagination_and_search_escape` paginando 15 unidades de 5 em 5.
+
+### R6. Depósito Padrão Transacional e Bloqueio de Exclusão (Commit `4eb9330`)
+- **Implementação**:
+  - `set_default_warehouse` confere se o novo depósito existe, está ativo e não deletado ANTES de desmarcar o antigo, dentro da mesma transação SQLite, garantindo idempotência e preservando sempre um padrão válido para o tenant.
+  - Bloqueio com `CoreError::Conflict` em tentativas de inativar ou excluir o depósito padrão do tenant.
+  - Bloqueio com `CoreError::Conflict` em tentativas de excluir depósitos contendo saldo em estoque ou unidades físicas associadas.
+- **Prova Automatizada**: Teste `test_inventory_default_warehouse_transactional_guarantees_and_block_rules`.
+
+---
+
 ## 4. URLs Brutas (Raw URLs) Validadas com HTTP 200
 
 As URLs raw do commit de entrega com 40 dígitos são validadas pelo script `scripts/print-raw-urls.js`:
