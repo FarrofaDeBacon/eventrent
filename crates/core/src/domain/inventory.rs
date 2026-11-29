@@ -515,11 +515,11 @@ impl EquipmentUnitCursor {
 // ==========================================
 
 pub fn can_view_financials(session: &SessionInfo) -> bool {
-    session.role_slug == "owner" || session.has_permission("finance:read")
+    session.has_permission("finance:read")
 }
 
 pub fn can_manage_financials(session: &SessionInfo) -> bool {
-    session.role_slug == "owner" || session.has_permission("finance:manage")
+    session.has_permission("finance:manage")
 }
 
 pub fn sanitize_unit_financials(unit: &mut EquipmentUnit, session: &SessionInfo) {
@@ -544,7 +544,7 @@ pub fn validate_financial_mutation_permissions(
             .unwrap_or(false);
         if has_cost || has_supplier || has_invoice {
             return Err(CoreError::Forbidden(
-                "Permissão insuficiente para alterar campos financeiros da unidade (requer 'finance:manage' ou Proprietário).".to_string(),
+                "Permissão insuficiente para alterar campos financeiros da unidade (requer 'finance:manage').".to_string(),
             ));
         }
     }

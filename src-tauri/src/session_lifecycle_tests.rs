@@ -3521,6 +3521,211 @@ async fn test_inventory_financial_redaction_and_json_serialization_all_roles() {
         !json_list_u_stock.contains("280000") && !json_list_u_stock.contains("NF-SECRET-99999")
     );
     assert!(!json_list_u_tech.contains("280000") && !json_list_u_tech.contains("NF-SECRET-99999"));
+
+    // 5. Teste com perfil personalizado e Proprietário baseado estritamente em permissões (R4)
+    // 5.1 Perfil customizado COM finance:read e finance:manage (ex: "Auditor Financeiro")
+    let custom_auditor_role = app_state
+        .services
+        .stores
+        .roles
+        .create(
+            &eventrent_core::Role {
+                id: "role-custom-auditor".to_string(),
+                tenant_id: tenant_id.clone(),
+                name: "Auditor Financeiro Custom".to_string(),
+                slug: "custom_auditor".to_string(),
+                description: None,
+                is_system: false,
+                created_at: chrono::Utc::now().to_rfc3339(),
+                updated_at: chrono::Utc::now().to_rfc3339(),
+                deleted_at: None,
+                created_by: Some(owner_session.user_id.clone()),
+            },
+            &[
+                "inventory:read".to_string(),
+                "inventory:manage".to_string(),
+                "catalog:read".to_string(),
+                "catalog:manage".to_string(),
+                "finance:read".to_string(),
+                "finance:manage".to_string(),
+            ],
+        )
+        .await
+        .unwrap();
+
+    let _auditor_user = app_state
+        .services
+        .create_user(
+            &owner_session,
+            &CreateUserInput {
+                name: "Auditor Custom".to_string(),
+                email: "auditor.custom@real.local".to_string(),
+                password: "SenhaValida123!".to_string(),
+                role_id: custom_auditor_role.id.clone(),
+            },
+        )
+        .await
+        .unwrap();
+
+    let auditor_session = app_state
+        .services
+        .login(
+            &tenant_id,
+            &LoginInput {
+                email: "auditor.custom@real.local".to_string(),
+                password: "SenhaValida123!".to_string(),
+            },
+            &LoginPolicy::default(),
+            30,
+        )
+        .await
+        .unwrap();
+
+    // Auditor customizado com finance:read visualiza campos financeiros normalmente
+    let unit_auditor = app_state
+        .services
+        .get_equipment_unit(&auditor_session, &created_unit.id)
+        .await
+        .unwrap();
+    assert_eq!(unit_auditor.unit.acquisition_cost_cents, Some(280000));
+    assert_eq!(
+        unit_auditor.unit.invoice_number.as_deref(),
+        Some("NF-SECRET-99999")
+    );
+
+    let json_auditor = serde_json::to_string(&unit_auditor).unwrap();
+    assert!(json_auditor.contains("280000") && json_auditor.contains("NF-SECRET-99999"));
+
+    // Auditor customizado com finance:manage pode alterar campos financeiros
+    let update_auditor = app_state
+        .services
+        .update_equipment_unit(
+            &auditor_session,
+            &created_unit.id,
+            &eventrent_core::domain::inventory::UpdateEquipmentUnitInput {
+                expected_updated_at: unit_auditor.unit.updated_at.clone(),
+                warehouse_id: None,
+                serial_number: None,
+                status: None,
+                physical_condition: None,
+                notes: None,
+                acquisition_date: None,
+                warranty_expires_at: None,
+                acquisition_cost_cents: Some(310000),
+                supplier_id: None,
+                invoice_number: Some("NF-AUDITOR-MOD".to_string()),
+                origin: None,
+                return_by: None,
+                usage_hours: None,
+                location_note: None,
+                active: None,
+                status_change_reason: None,
+            },
+        )
+        .await;
+    assert!(
+        update_auditor.is_ok(),
+        "Auditor com finance:manage pode atualizar dados financeiros"
+    );
+
+    // 5.2 Perfil customizado SEM finance:read e SEM finance:manage (ex: "Auxiliar Operacional")
+    let custom_aux_role = app_state
+        .services
+        .stores
+        .roles
+        .create(
+            &eventrent_core::Role {
+                id: "role-custom-aux".to_string(),
+                tenant_id: tenant_id.clone(),
+                name: "Auxiliar Custom".to_string(),
+                slug: "custom_aux".to_string(),
+                description: None,
+                is_system: false,
+                created_at: chrono::Utc::now().to_rfc3339(),
+                updated_at: chrono::Utc::now().to_rfc3339(),
+                deleted_at: None,
+                created_by: Some(owner_session.user_id.clone()),
+            },
+            &[
+                "inventory:read".to_string(),
+                "inventory:manage".to_string(),
+                "catalog:read".to_string(),
+            ],
+        )
+        .await
+        .unwrap();
+
+    let _aux_user = app_state
+        .services
+        .create_user(
+            &owner_session,
+            &CreateUserInput {
+                name: "Auxiliar Custom".to_string(),
+                email: "aux.custom@real.local".to_string(),
+                password: "SenhaValida123!".to_string(),
+                role_id: custom_aux_role.id.clone(),
+            },
+        )
+        .await
+        .unwrap();
+
+    let aux_session = app_state
+        .services
+        .login(
+            &tenant_id,
+            &LoginInput {
+                email: "aux.custom@real.local".to_string(),
+                password: "SenhaValida123!".to_string(),
+            },
+            &LoginPolicy::default(),
+            30,
+        )
+        .await
+        .unwrap();
+
+    let unit_aux = app_state
+        .services
+        .get_equipment_unit(&aux_session, &created_unit.id)
+        .await
+        .unwrap();
+    assert_eq!(unit_aux.unit.acquisition_cost_cents, None);
+    assert_eq!(unit_aux.unit.invoice_number, None);
+
+    let json_aux = serde_json::to_string(&unit_aux).unwrap();
+    assert!(!json_aux.contains("310000") && !json_aux.contains("NF-AUDITOR-MOD"));
+
+    // Tentativa de alterar campos financeiros por usuário sem finance:manage retorna Forbidden
+    let update_aux_err = app_state
+        .services
+        .update_equipment_unit(
+            &aux_session,
+            &created_unit.id,
+            &eventrent_core::domain::inventory::UpdateEquipmentUnitInput {
+                expected_updated_at: unit_aux.unit.updated_at.clone(),
+                warehouse_id: None,
+                serial_number: None,
+                status: None,
+                physical_condition: None,
+                notes: None,
+                acquisition_date: None,
+                warranty_expires_at: None,
+                acquisition_cost_cents: Some(999999),
+                supplier_id: None,
+                invoice_number: Some("NF-HACK".to_string()),
+                origin: None,
+                return_by: None,
+                usage_hours: None,
+                location_note: None,
+                active: None,
+                status_change_reason: None,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(update_aux_err, eventrent_core::CoreError::Forbidden(_)),
+        "Tentativa de alterar financeiro sem permissão deve falhar com Forbidden"
+    );
 }
 
 #[tokio::test]

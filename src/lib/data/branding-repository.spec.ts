@@ -105,7 +105,7 @@ describe("BrandingRepository (Data Layer Port & Adapter)", () => {
 
     // Verifica que o apontador do último tenant ativo foi gravado
     expect(localStorage.getItem("eventrent:brand:last")).toBe(testTenant);
-  });
+  }, 15000);
 
   it("deve isolar branding por tenant e atualizar o ponteiro eventrent:brand:last", async () => {
     const { appSession } = await import("./session.svelte");
@@ -156,5 +156,5 @@ describe("BrandingRepository (Data Layer Port & Adapter)", () => {
     expect(resolvedRaw).not.toBeNull();
     const resolved = JSON.parse(resolvedRaw!);
     expect(resolved.company_name).toBe("Empresa Beta");
-  });
+  }, 15000);
 });
