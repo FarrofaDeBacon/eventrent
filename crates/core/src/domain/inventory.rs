@@ -255,6 +255,24 @@ pub fn calculate_stock_balance_effect(
     effect
 }
 
+pub trait PatrimonyTagFormatter: Send + Sync {
+    fn format_patrimony_tag(&self, number: i64) -> String;
+    fn parse_patrimony_number(&self, tag: &str) -> Option<i64>;
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct DefaultPatrimonyTagFormatter;
+
+impl PatrimonyTagFormatter for DefaultPatrimonyTagFormatter {
+    fn format_patrimony_tag(&self, number: i64) -> String {
+        format_patrimony_tag(number)
+    }
+
+    fn parse_patrimony_number(&self, tag: &str) -> Option<i64> {
+        parse_patrimony_number(tag)
+    }
+}
+
 pub fn format_patrimony_tag(number: i64) -> String {
     format!("EQ{:06}", number.max(0))
 }
@@ -795,6 +813,12 @@ mod tests {
         assert_eq!(parse_patrimony_number("EQ000042"), Some(42));
         assert_eq!(parse_patrimony_number("EQ999999"), Some(999999));
         assert_eq!(parse_patrimony_number("INVALID"), None);
+
+        // Teste da trait PatrimonyTagFormatter
+        let formatter = DefaultPatrimonyTagFormatter;
+        assert_eq!(formatter.format_patrimony_tag(7), "EQ000007");
+        assert_eq!(formatter.parse_patrimony_number("EQ000007"), Some(7));
+        assert_eq!(formatter.parse_patrimony_number("NOT_EQ"), None);
     }
 
     #[test]

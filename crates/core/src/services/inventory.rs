@@ -1326,6 +1326,22 @@ impl CoreServices {
             model.replacement_value_cents = None;
         }
     }
+
+    // ==========================================
+    // 5. FORMATADOR DE PATRIMÔNIO (Fase 2E Hook)
+    // ==========================================
+
+    pub fn patrimony_formatter(&self) -> &dyn PatrimonyTagFormatter {
+        &DefaultPatrimonyTagFormatter
+    }
+
+    pub fn format_patrimony_tag(&self, number: i64) -> String {
+        self.patrimony_formatter().format_patrimony_tag(number)
+    }
+
+    pub fn parse_patrimony_number(&self, tag: &str) -> Option<i64> {
+        self.patrimony_formatter().parse_patrimony_number(tag)
+    }
 }
 
 /// Garante de forma idempotente a existência do depósito padrão ("Depósito principal", code = "PRINCIPAL")
