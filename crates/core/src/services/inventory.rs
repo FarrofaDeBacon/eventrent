@@ -410,6 +410,8 @@ impl CoreServices {
             input.notes.as_deref(),
             origin,
             input.supplier_id.as_deref(),
+            input.acquisition_date.as_deref(),
+            input.warranty_expires_at.as_deref(),
             input.return_by.as_deref(),
             input.acquisition_cost_cents,
             input.location_note.as_deref(),
@@ -714,6 +716,27 @@ impl CoreServices {
                         }
                     }
 
+                    validate_equipment_unit_input(
+                        &existing.equipment_model_id,
+                        inp.serial_number.as_deref().or(existing.serial_number.as_deref()),
+                        inp.notes.as_deref().or(existing.notes.as_deref()),
+                        target_origin,
+                        target_supplier.as_deref(),
+                        inp.acquisition_date.as_deref().or(existing.acquisition_date.as_deref()),
+                        inp.warranty_expires_at.as_deref().or(existing.warranty_expires_at.as_deref()),
+                        target_return_by.as_deref(),
+                        inp.acquisition_cost_cents.or(existing.acquisition_cost_cents),
+                        inp.location_note.as_deref().or(existing.location_note.as_deref()),
+                        inp.invoice_number.as_deref().or(existing.invoice_number.as_deref()),
+                    )?;
+
+                    if let Some(ref r) = inp.status_change_reason {
+                        crate::domain::validation::ensure_no_control_or_invisible_chars(
+                            "Justificativa de alteração de status",
+                            r.trim(),
+                        )?;
+                    }
+
                     let now = Utc::now().to_rfc3339();
                     let old_cost = existing.acquisition_cost_cents;
                     let old_supplier = existing.supplier_id.clone();
@@ -893,6 +916,15 @@ impl CoreServices {
             return Err(CoreError::Validation(
                 "Motivo obrigatório para baixa patrimonial da unidade.".to_string(),
             ));
+        }
+        crate::domain::validation::ensure_no_control_or_invisible_chars(
+            "Motivo da baixa",
+            reason_trimmed,
+        )?;
+        if reason_trimmed.chars().count() > MAX_REASON_LEN {
+            return Err(CoreError::Validation(format!(
+                "Motivo não pode exceder {MAX_REASON_LEN} caracteres."
+            )));
         }
 
         let session_clone = session.clone();

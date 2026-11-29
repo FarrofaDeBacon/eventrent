@@ -3,6 +3,7 @@ use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 
 use crate::domain::user::SessionInfo;
+use crate::domain::validation::ensure_no_control_or_invisible_chars;
 use crate::error::{CoreError, Result};
 
 pub const MAX_WAREHOUSE_NAME_LEN: usize = 120;
@@ -600,6 +601,80 @@ pub fn validate_status_transition(
     Ok(())
 }
 
+pub fn parse_iso_date(field_name: &str, raw: &str) -> Result<chrono::NaiveDate> {
+    let trimmed = raw.trim();
+    if trimmed.chars().count() != 10 {
+        return Err(CoreError::Validation(format!(
+            "O campo '{field_name}' deve estar no formato AAAA-MM-DD (ex: 2026-11-20)."
+        )));
+    }
+    chrono::NaiveDate::parse_from_str(trimmed, "%Y-%m-%d").map_err(|_| {
+        CoreError::Validation(format!(
+            "O campo '{field_name}' possui uma data de calendário inválida ou fora do formato AAAA-MM-DD: '{raw}'."
+        ))
+    })
+}
+
+pub fn validate_inventory_dates(
+    acquisition_date: Option<&str>,
+    warranty_expires_at: Option<&str>,
+    return_by: Option<&str>,
+) -> Result<()> {
+    let acq = if let Some(ad) = acquisition_date {
+        let trimmed = ad.trim();
+        if !trimmed.is_empty() {
+            ensure_no_control_or_invisible_chars("Data de aquisição", trimmed)?;
+            Some(parse_iso_date("Data de aquisição", trimmed)?)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    let war = if let Some(we) = warranty_expires_at {
+        let trimmed = we.trim();
+        if !trimmed.is_empty() {
+            ensure_no_control_or_invisible_chars("Data de garantia", trimmed)?;
+            Some(parse_iso_date("Data de término da garantia", trimmed)?)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    let ret = if let Some(rb) = return_by {
+        let trimmed = rb.trim();
+        if !trimmed.is_empty() {
+            ensure_no_control_or_invisible_chars("Data de devolução", trimmed)?;
+            Some(parse_iso_date("Data prevista de devolução", trimmed)?)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    if let (Some(a), Some(w)) = (acq, war) {
+        if w < a {
+            return Err(CoreError::Validation(
+                "A data de garantia não pode ser anterior à data de aquisição.".to_string(),
+            ));
+        }
+    }
+
+    if let (Some(a), Some(r)) = (acq, ret) {
+        if r < a {
+            return Err(CoreError::Validation(
+                "A data de devolução não pode ser anterior à data de aquisição.".to_string(),
+            ));
+        }
+    }
+
+    Ok(())
+}
+
 pub fn validate_warehouse_input(name: &str, code: &str) -> Result<()> {
     let name_trimmed = name.trim();
     if name_trimmed.is_empty() {
@@ -607,7 +682,8 @@ pub fn validate_warehouse_input(name: &str, code: &str) -> Result<()> {
             "Nome do depósito é obrigatório.".to_string(),
         ));
     }
-    if name_trimmed.len() > MAX_WAREHOUSE_NAME_LEN {
+    ensure_no_control_or_invisible_chars("Nome do depósito", name_trimmed)?;
+    if name_trimmed.chars().count() > MAX_WAREHOUSE_NAME_LEN {
         return Err(CoreError::Validation(format!(
             "Nome do depósito não pode exceder {MAX_WAREHOUSE_NAME_LEN} caracteres."
         )));
@@ -618,7 +694,8 @@ pub fn validate_warehouse_input(name: &str, code: &str) -> Result<()> {
             "Código do depósito é obrigatório.".to_string(),
         ));
     }
-    if code_trimmed.len() > MAX_WAREHOUSE_CODE_LEN {
+    ensure_no_control_or_invisible_chars("Código do depósito", code_trimmed)?;
+    if code_trimmed.chars().count() > MAX_WAREHOUSE_CODE_LEN {
         return Err(CoreError::Validation(format!(
             "Código do depósito não pode exceder {MAX_WAREHOUSE_CODE_LEN} caracteres."
         )));
@@ -633,6 +710,8 @@ pub fn validate_equipment_unit_input(
     notes: Option<&str>,
     origin: UnitOrigin,
     supplier_id: Option<&str>,
+    acquisition_date: Option<&str>,
+    warranty_expires_at: Option<&str>,
     return_by: Option<&str>,
     cost: Option<i64>,
     location_note: Option<&str>,
@@ -644,14 +723,18 @@ pub fn validate_equipment_unit_input(
         ));
     }
     if let Some(sn) = serial_number {
-        if sn.trim().len() > MAX_SERIAL_NUMBER_LEN {
+        let trimmed = sn.trim();
+        ensure_no_control_or_invisible_chars("Número de série", trimmed)?;
+        if trimmed.chars().count() > MAX_SERIAL_NUMBER_LEN {
             return Err(CoreError::Validation(format!(
                 "Número de série não pode exceder {MAX_SERIAL_NUMBER_LEN} caracteres."
             )));
         }
     }
     if let Some(n) = notes {
-        if n.trim().len() > MAX_NOTES_LEN {
+        let trimmed = n.trim();
+        ensure_no_control_or_invisible_chars("Observações", trimmed)?;
+        if trimmed.chars().count() > MAX_NOTES_LEN {
             return Err(CoreError::Validation(format!(
                 "Observações não podem exceder {MAX_NOTES_LEN} caracteres."
             )));
@@ -665,14 +748,18 @@ pub fn validate_equipment_unit_input(
         }
     }
     if let Some(loc) = location_note {
-        if loc.trim().len() > MAX_LOCATION_NOTE_LEN {
+        let trimmed = loc.trim();
+        ensure_no_control_or_invisible_chars("Nota de localização", trimmed)?;
+        if trimmed.chars().count() > MAX_LOCATION_NOTE_LEN {
             return Err(CoreError::Validation(format!(
                 "Nota de localização não pode exceder {MAX_LOCATION_NOTE_LEN} caracteres."
             )));
         }
     }
     if let Some(inv) = invoice_number {
-        if inv.trim().len() > MAX_INVOICE_NUMBER_LEN {
+        let trimmed = inv.trim();
+        ensure_no_control_or_invisible_chars("Número da nota fiscal", trimmed)?;
+        if trimmed.chars().count() > MAX_INVOICE_NUMBER_LEN {
             return Err(CoreError::Validation(format!(
                 "Número da nota fiscal não pode exceder {MAX_INVOICE_NUMBER_LEN} caracteres."
             )));
@@ -694,6 +781,9 @@ pub fn validate_equipment_unit_input(
             ));
         }
     }
+
+    validate_inventory_dates(acquisition_date, warranty_expires_at, return_by)?;
+
     Ok(())
 }
 
@@ -721,7 +811,8 @@ pub fn validate_stock_movement_input(
             "Motivo da movimentação de estoque é obrigatório.".to_string(),
         ));
     }
-    if reason_trimmed.len() > MAX_REASON_LEN {
+    ensure_no_control_or_invisible_chars("Motivo da movimentação", reason_trimmed)?;
+    if reason_trimmed.chars().count() > MAX_REASON_LEN {
         return Err(CoreError::Validation(format!(
             "Motivo não pode exceder {MAX_REASON_LEN} caracteres."
         )));
@@ -1126,5 +1217,108 @@ mod tests {
             EquipmentUnitCursor::decode(&encoded).expect("Decodificação do cursor deve ser válida");
         assert_eq!(decoded.patrimony_tag, "EQ000123");
         assert_eq!(decoded.id, "unit-uuid-456");
+    }
+
+    #[test]
+    fn test_inventory_date_and_invisible_chars_validation() {
+        // Validação de datas válidas
+        assert!(validate_inventory_dates(
+            Some("2026-01-15"),
+            Some("2027-01-15"),
+            Some("2026-06-15")
+        )
+        .is_ok());
+
+        // Validação de formatos e calendário inválidos
+        assert!(validate_inventory_dates(Some("2026/01/15"), None, None).is_err());
+        assert!(validate_inventory_dates(Some("15-01-2026"), None, None).is_err());
+        assert!(validate_inventory_dates(Some("2026-1-1"), None, None).is_err());
+        assert!(validate_inventory_dates(Some("2026-02-30"), None, None).is_err());
+        assert!(validate_inventory_dates(Some("2026-13-01"), None, None).is_err());
+
+        // Coerência temporal: garantia antes de aquisição
+        assert!(validate_inventory_dates(Some("2026-06-01"), Some("2026-05-31"), None).is_err());
+
+        // Coerência temporal: devolução antes de aquisição
+        assert!(validate_inventory_dates(Some("2026-06-01"), None, Some("2026-05-31")).is_err());
+
+        // Caracteres invisíveis em datas
+        assert!(validate_inventory_dates(Some("2026-01-15\u{200B}"), None, None).is_err());
+
+        // Depósito com caracteres de controle ou invisíveis
+        assert!(validate_warehouse_input("Depósito\u{200B} Central", "DC01").is_err());
+        assert!(validate_warehouse_input("Depósito Central", "DC\u{0000}01").is_err());
+
+        // Unidade com caracteres invisíveis
+        assert!(validate_equipment_unit_input(
+            "model-1",
+            Some("SN\u{200E}123"),
+            None,
+            UnitOrigin::Own,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .is_err());
+
+        assert!(validate_equipment_unit_input(
+            "model-1",
+            Some("SN123"),
+            Some("Obs\u{200B}"),
+            UnitOrigin::Own,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .is_err());
+
+        assert!(validate_equipment_unit_input(
+            "model-1",
+            Some("SN123"),
+            None,
+            UnitOrigin::Own,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some("Prateleira\u{FEFF}"),
+            None,
+        )
+        .is_err());
+
+        assert!(validate_equipment_unit_input(
+            "model-1",
+            Some("SN123"),
+            None,
+            UnitOrigin::Own,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some("NF\u{0007}123"),
+        )
+        .is_err());
+
+        // Movimentação de estoque com caractere invisível no motivo
+        assert!(validate_stock_movement_input(
+            "mod_1",
+            1,
+            "Motivo\u{200B} com zero-width",
+            None,
+            Some("wh_1"),
+            StockMovementType::PurchaseIn,
+        )
+        .is_err());
     }
 }
