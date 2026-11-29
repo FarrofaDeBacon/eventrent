@@ -1202,6 +1202,49 @@ impl CoreServices {
                     }
                 }
 
+                // R3: Validação de Saldo Não Negativo antes de registrar a saída
+                let effect = calculate_stock_balance_effect(
+                    inp.movement_type,
+                    inp.quantity,
+                    inp.from_warehouse_id.is_some(),
+                    inp.to_warehouse_id.is_some(),
+                    inp.previous_unit_status,
+                    inp.new_unit_status,
+                );
+
+                if let Some(ref from_wh) = inp.from_warehouse_id {
+                    if effect.from_on_hand_delta < 0 {
+                        let required_qty = -effect.from_on_hand_delta;
+                        let current_balance = stores
+                            .inventory()
+                            .get_stock_balance(&session.tenant_id, from_wh, &inp.equipment_model_id)
+                            .await?
+                            .map(|b| b.quantity_on_hand)
+                            .unwrap_or(0);
+
+                        if current_balance < required_qty {
+                            return Err(CoreError::Validation(format!(
+                                "Saldo insuficiente no depósito de origem para realizar a saída (disponível: {current_balance}, necessário: {required_qty})."
+                            )));
+                        }
+                    }
+                    if effect.from_maintenance_delta < 0 {
+                        let required_maint = -effect.from_maintenance_delta;
+                        let current_maint = stores
+                            .inventory()
+                            .get_stock_balance(&session.tenant_id, from_wh, &inp.equipment_model_id)
+                            .await?
+                            .map(|b| b.quantity_maintenance)
+                            .unwrap_or(0);
+
+                        if current_maint < required_maint {
+                            return Err(CoreError::Validation(format!(
+                                "Quantidade insuficiente em manutenção no depósito de origem (disponível: {current_maint}, necessário: {required_maint})."
+                            )));
+                        }
+                    }
+                }
+
                 let now = Utc::now().to_rfc3339();
                 let movement = StockMovement {
                     id: Uuid::now_v7().to_string(),

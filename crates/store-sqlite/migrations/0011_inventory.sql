@@ -172,3 +172,20 @@ BEFORE DELETE ON stock_movement
 BEGIN
     SELECT RAISE(ABORT, 'Operação proibida: registros de stock_movement não podem ser excluídos');
 END;
+
+-- Triggers de Integridade Absoluta: impede saldo de estoque negativo
+CREATE TRIGGER trg_stock_balance_no_negative_update
+BEFORE UPDATE ON stock_balance
+FOR EACH ROW
+WHEN NEW.quantity_on_hand < 0 OR NEW.quantity_maintenance < 0
+BEGIN
+    SELECT RAISE(ABORT, 'Saldo de estoque não pode ser negativo');
+END;
+
+CREATE TRIGGER trg_stock_balance_no_negative_insert
+BEFORE INSERT ON stock_balance
+FOR EACH ROW
+WHEN NEW.quantity_on_hand < 0 OR NEW.quantity_maintenance < 0
+BEGIN
+    SELECT RAISE(ABORT, 'Saldo de estoque não pode ser negativo');
+END;

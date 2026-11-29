@@ -2515,3 +2515,454 @@ async fn test_inventory_balance_ledger_unit_count_reconciliation_and_all_state_p
         assert_eq!(sum_bulk, expected_qty);
     }
 }
+
+#[tokio::test]
+async fn test_inventory_negative_balance_prevention_zero_balance_and_excess_transfer() {
+    let (app_state, _guard, _tenant_id, owner_session, _db_path) = setup_real_app_state().await;
+
+    let wh = app_state
+        .services
+        .create_warehouse(
+            &owner_session,
+            &eventrent_core::domain::inventory::CreateWarehouseInput {
+                name: "Depósito Negativo Teste".to_string(),
+                code: "WH-NEG".to_string(),
+                description: None,
+                address_line1: None,
+                address_line2: None,
+                city: None,
+                state: None,
+                postal_code: None,
+                is_default: Some(false),
+            },
+        )
+        .await
+        .unwrap();
+
+    let cat = app_state
+        .services
+        .create_category(
+            &owner_session,
+            &eventrent_core::domain::catalog::CreateCategoryInput {
+                name: "Cabos e Adaptadores".to_string(),
+                parent_id: None,
+                description: None,
+                active: true,
+                sort_order: 1,
+            },
+        )
+        .await
+        .unwrap();
+
+    let model = app_state
+        .services
+        .create_equipment_model(
+            &owner_session,
+            &eventrent_core::CreateEquipmentModelInput {
+                category_id: cat.id.clone(),
+                brand_id: None,
+                name: "Cabo HDMI 2.1 10m".to_string(),
+                model_code: Some("CAB-HDMI-10M".to_string()),
+                sku: None,
+                ean: None,
+                ncm: None,
+                description: None,
+                control_mode: eventrent_core::ControlMode::Quantity,
+                weight_kg: None,
+                length_cm: None,
+                width_cm: None,
+                height_cm: None,
+                power_watts: None,
+                voltage: None,
+                amperage: None,
+                requires_case: false,
+                units_per_case: None,
+                daily_rate_cents: Some(2000),
+                cost_price_cents: Some(5000),
+                replacement_value_cents: Some(8000),
+                active: true,
+                attribute_values: vec![],
+            },
+        )
+        .await
+        .unwrap();
+
+    // 1. Saída com saldo zero: Deve ser rejeitada na camada de serviço com CoreError::Validation
+    let err_zero = app_state
+        .services
+        .record_stock_movement(
+            &owner_session,
+            &eventrent_core::domain::inventory::RecordStockMovementInput {
+                equipment_model_id: model.model.id.clone(),
+                equipment_unit_id: None,
+                from_warehouse_id: Some(wh.id.clone()),
+                to_warehouse_id: None,
+                movement_type: eventrent_core::domain::inventory::StockMovementType::LossOut,
+                quantity: 1,
+                reason: "Tentativa de perda com saldo zero".to_string(),
+                reference_id: None,
+                previous_unit_status: None,
+                new_unit_status: None,
+            },
+        )
+        .await
+        .unwrap_err();
+
+    assert!(
+        matches!(err_zero, eventrent_core::CoreError::Validation(_)),
+        "Tentativa de saída com saldo zero deve retornar CoreError::Validation: {:?}",
+        err_zero
+    );
+
+    // 2. Adiciona 5 unidades
+    app_state
+        .services
+        .record_stock_movement(
+            &owner_session,
+            &eventrent_core::domain::inventory::RecordStockMovementInput {
+                equipment_model_id: model.model.id.clone(),
+                equipment_unit_id: None,
+                from_warehouse_id: None,
+                to_warehouse_id: Some(wh.id.clone()),
+                movement_type: eventrent_core::domain::inventory::StockMovementType::PurchaseIn,
+                quantity: 5,
+                reason: "Entrada inicial de 5 cabos".to_string(),
+                reference_id: None,
+                previous_unit_status: None,
+                new_unit_status: None,
+            },
+        )
+        .await
+        .unwrap();
+
+    // 3. Transferência de 10 unidades (maior que o saldo atual de 5): Deve ser rejeitada com Validation
+    let wh2 = app_state
+        .services
+        .create_warehouse(
+            &owner_session,
+            &eventrent_core::domain::inventory::CreateWarehouseInput {
+                name: "Depósito Destino Teste".to_string(),
+                code: "WH-DEST".to_string(),
+                description: None,
+                address_line1: None,
+                address_line2: None,
+                city: None,
+                state: None,
+                postal_code: None,
+                is_default: Some(false),
+            },
+        )
+        .await
+        .unwrap();
+
+    let err_excess = app_state
+        .services
+        .record_stock_movement(
+            &owner_session,
+            &eventrent_core::domain::inventory::RecordStockMovementInput {
+                equipment_model_id: model.model.id.clone(),
+                equipment_unit_id: None,
+                from_warehouse_id: Some(wh.id.clone()),
+                to_warehouse_id: Some(wh2.id.clone()),
+                movement_type: eventrent_core::domain::inventory::StockMovementType::TransferOut,
+                quantity: 10,
+                reason: "Tentativa de transferência acima do saldo disponível".to_string(),
+                reference_id: None,
+                previous_unit_status: None,
+                new_unit_status: None,
+            },
+        )
+        .await
+        .unwrap_err();
+
+    assert!(
+        matches!(err_excess, eventrent_core::CoreError::Validation(_)),
+        "Transferência superior ao saldo disponível deve retornar CoreError::Validation: {:?}",
+        err_excess
+    );
+}
+
+#[tokio::test]
+async fn test_inventory_negative_balance_concurrency_race_condition() {
+    let (app_state, _guard, _tenant_id, owner_session, _db_path) = setup_real_app_state().await;
+
+    let wh = app_state
+        .services
+        .create_warehouse(
+            &owner_session,
+            &eventrent_core::domain::inventory::CreateWarehouseInput {
+                name: "Depósito Race Test".to_string(),
+                code: "WH-RACE".to_string(),
+                description: None,
+                address_line1: None,
+                address_line2: None,
+                city: None,
+                state: None,
+                postal_code: None,
+                is_default: Some(false),
+            },
+        )
+        .await
+        .unwrap();
+
+    let cat = app_state
+        .services
+        .create_category(
+            &owner_session,
+            &eventrent_core::domain::catalog::CreateCategoryInput {
+                name: "Áudio Concorrência".to_string(),
+                parent_id: None,
+                description: None,
+                active: true,
+                sort_order: 1,
+            },
+        )
+        .await
+        .unwrap();
+
+    let model = app_state
+        .services
+        .create_equipment_model(
+            &owner_session,
+            &eventrent_core::CreateEquipmentModelInput {
+                category_id: cat.id.clone(),
+                brand_id: None,
+                name: "Microfone Shure SM58".to_string(),
+                model_code: Some("MIC-SM58-RACE".to_string()),
+                sku: None,
+                ean: None,
+                ncm: None,
+                description: None,
+                control_mode: eventrent_core::ControlMode::Quantity,
+                weight_kg: None,
+                length_cm: None,
+                width_cm: None,
+                height_cm: None,
+                power_watts: None,
+                voltage: None,
+                amperage: None,
+                requires_case: false,
+                units_per_case: None,
+                daily_rate_cents: Some(5000),
+                cost_price_cents: Some(60000),
+                replacement_value_cents: Some(80000),
+                active: true,
+                attribute_values: vec![],
+            },
+        )
+        .await
+        .unwrap();
+
+    // Adiciona exatamente 1 microfone em estoque
+    app_state
+        .services
+        .record_stock_movement(
+            &owner_session,
+            &eventrent_core::domain::inventory::RecordStockMovementInput {
+                equipment_model_id: model.model.id.clone(),
+                equipment_unit_id: None,
+                from_warehouse_id: None,
+                to_warehouse_id: Some(wh.id.clone()),
+                movement_type: eventrent_core::domain::inventory::StockMovementType::PurchaseIn,
+                quantity: 1,
+                reason: "Entrada de 1 único item para teste de corrida".to_string(),
+                reference_id: None,
+                previous_unit_status: None,
+                new_unit_status: None,
+            },
+        )
+        .await
+        .unwrap();
+
+    // Duas saídas concorrentes do último item via tokio::join!
+    let mov1 = eventrent_core::domain::inventory::RecordStockMovementInput {
+        equipment_model_id: model.model.id.clone(),
+        equipment_unit_id: None,
+        from_warehouse_id: Some(wh.id.clone()),
+        to_warehouse_id: None,
+        movement_type: eventrent_core::domain::inventory::StockMovementType::LossOut,
+        quantity: 1,
+        reason: "Saída concorrente 1".to_string(),
+        reference_id: None,
+        previous_unit_status: None,
+        new_unit_status: None,
+    };
+
+    let mov2 = eventrent_core::domain::inventory::RecordStockMovementInput {
+        equipment_model_id: model.model.id.clone(),
+        equipment_unit_id: None,
+        from_warehouse_id: Some(wh.id.clone()),
+        to_warehouse_id: None,
+        movement_type: eventrent_core::domain::inventory::StockMovementType::LossOut,
+        quantity: 1,
+        reason: "Saída concorrente 2".to_string(),
+        reference_id: None,
+        previous_unit_status: None,
+        new_unit_status: None,
+    };
+
+    let (res1, res2) = tokio::join!(
+        app_state
+            .services
+            .record_stock_movement(&owner_session, &mov1),
+        app_state
+            .services
+            .record_stock_movement(&owner_session, &mov2),
+    );
+
+    let successes = [res1.is_ok(), res2.is_ok()]
+        .iter()
+        .filter(|&&ok| ok)
+        .count();
+    let failures = [res1.is_err(), res2.is_err()]
+        .iter()
+        .filter(|&&err| err)
+        .count();
+
+    assert_eq!(
+        successes, 1,
+        "Exatamente uma das saídas concorrentes deve vencer"
+    );
+    assert_eq!(
+        failures, 1,
+        "Exatamente uma das saídas concorrentes deve falhar"
+    );
+
+    // Saldo final deve ser exatamente 0, nunca negativo
+    let bal = app_state
+        .services
+        .get_stock_balance(&owner_session, &wh.id, &model.model.id)
+        .await
+        .unwrap();
+    assert_eq!(
+        bal.quantity_on_hand, 0,
+        "Saldo final deve ser exatamente 0 após a corrida"
+    );
+}
+
+#[tokio::test]
+async fn test_inventory_database_trigger_blocks_negative_balance_when_service_bypassed() {
+    let (app_state, _guard, _tenant_id, owner_session, _db_path) = setup_real_app_state().await;
+
+    let wh = app_state
+        .services
+        .create_warehouse(
+            &owner_session,
+            &eventrent_core::domain::inventory::CreateWarehouseInput {
+                name: "Depósito Trigger Test".to_string(),
+                code: "WH-TRG".to_string(),
+                description: None,
+                address_line1: None,
+                address_line2: None,
+                city: None,
+                state: None,
+                postal_code: None,
+                is_default: Some(false),
+            },
+        )
+        .await
+        .unwrap();
+
+    let cat = app_state
+        .services
+        .create_category(
+            &owner_session,
+            &eventrent_core::domain::catalog::CreateCategoryInput {
+                name: "Estruturas e Box Truss".to_string(),
+                parent_id: None,
+                description: None,
+                active: true,
+                sort_order: 1,
+            },
+        )
+        .await
+        .unwrap();
+
+    let model = app_state
+        .services
+        .create_equipment_model(
+            &owner_session,
+            &eventrent_core::CreateEquipmentModelInput {
+                category_id: cat.id.clone(),
+                brand_id: None,
+                name: "Box Truss Q30 2m".to_string(),
+                model_code: Some("BOX-Q30-2M".to_string()),
+                sku: None,
+                ean: None,
+                ncm: None,
+                description: None,
+                control_mode: eventrent_core::ControlMode::Quantity,
+                weight_kg: None,
+                length_cm: None,
+                width_cm: None,
+                height_cm: None,
+                power_watts: None,
+                voltage: None,
+                amperage: None,
+                requires_case: false,
+                units_per_case: None,
+                daily_rate_cents: Some(3000),
+                cost_price_cents: Some(25000),
+                replacement_value_cents: Some(35000),
+                active: true,
+                attribute_values: vec![],
+            },
+        )
+        .await
+        .unwrap();
+
+    // Insere um registro inicial válido de stock_balance via pool direto do SQLite
+    let pool = &app_state.db_pool;
+    let sb_id = uuid::Uuid::now_v7().to_string();
+    let now = chrono::Utc::now().to_rfc3339();
+
+    eventrent_store_sqlite::sqlx::query(
+        "INSERT INTO stock_balance (id, tenant_id, warehouse_id, equipment_model_id, quantity_on_hand, quantity_maintenance, min_quantity, updated_at) VALUES (?, ?, ?, ?, 5, 0, 0, ?)"
+    )
+    .bind(&sb_id)
+    .bind(&owner_session.tenant_id)
+    .bind(&wh.id)
+    .bind(&model.model.id)
+    .bind(&now)
+    .execute(pool)
+    .await
+    .unwrap();
+
+    // 1. Tenta burlar o serviço e forçar UPDATE com quantity_on_hand = -1 diretamente via SQL
+    let update_err = eventrent_store_sqlite::sqlx::query(
+        "UPDATE stock_balance SET quantity_on_hand = -1 WHERE id = ?",
+    )
+    .bind(&sb_id)
+    .execute(pool)
+    .await
+    .unwrap_err();
+
+    let msg = update_err.to_string();
+    assert!(
+        msg.contains("Saldo de estoque não pode ser negativo")
+            || msg.contains("CHECK constraint failed"),
+        "Trigger/CHECK deve abortar UPDATE direto com saldo negativo: {}",
+        msg
+    );
+
+    // 2. Tenta burlar o serviço e forçar INSERT com quantity_on_hand = -5 diretamente via SQL
+    let insert_err = eventrent_store_sqlite::sqlx::query(
+        "INSERT INTO stock_balance (id, tenant_id, warehouse_id, equipment_model_id, quantity_on_hand, quantity_maintenance, min_quantity, updated_at) VALUES (?, ?, ?, ?, -5, 0, 0, ?)"
+    )
+    .bind(uuid::Uuid::now_v7().to_string())
+    .bind(&owner_session.tenant_id)
+    .bind(&wh.id)
+    .bind("some-dummy-model")
+    .bind(&now)
+    .execute(pool)
+    .await
+    .unwrap_err();
+
+    let msg_insert = insert_err.to_string();
+    assert!(
+        msg_insert.contains("Saldo de estoque não pode ser negativo")
+            || msg_insert.contains("CHECK constraint failed"),
+        "Trigger/CHECK deve abortar INSERT direto com saldo negativo: {}",
+        msg_insert
+    );
+}

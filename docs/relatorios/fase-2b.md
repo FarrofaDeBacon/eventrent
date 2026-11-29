@@ -345,7 +345,7 @@ pub async fn ensure_default_inventory(
 ### 3.3. Emissão Sequencial Atômica de Patrimônio sob Demanda (R2 & R3a)
 
 <!-- prettier-ignore -->
-<!-- snippet: crates/store-sqlite/src/inventory.rs:531-555 -->
+<!-- snippet: crates/store-sqlite/src/inventory.rs:531-555@3a3689d -->
 ```rust
     async fn next_patrimony_tag(&self, tenant_id: &str) -> Result<String> {
         let insert_query = sqlx::query(
@@ -379,7 +379,7 @@ pub async fn ensure_default_inventory(
 - **Teste**: `test_inventory_patrimony_concurrency_no_duplicates_or_gaps` (12 tarefas tokio concorrentes) -> **PASS**.
 
 <!-- prettier-ignore -->
-<!-- snippet: crates/store-sqlite/src/lib.rs:7894-7940 -->
+<!-- snippet: crates/store-sqlite/src/lib.rs:7894-7940@3a3689d -->
 ```rust
         let tenant_id = ensure_default_tenant(store.tenants.as_ref(), store.branding.as_ref())
             .await
@@ -435,7 +435,7 @@ pub async fn ensure_default_inventory(
 - **Teste**: `test_inventory_stock_movement_concurrency_ledger_sum_and_no_negative` (2 saídas simultâneas disputando o último item restante) -> **PASS**.
 
 <!-- prettier-ignore -->
-<!-- snippet: crates/store-sqlite/src/lib.rs:8086-8132 -->
+<!-- snippet: crates/store-sqlite/src/lib.rs:8086-8132@3a3689d -->
 ```rust
                             equipment_unit_id: None,
                             from_warehouse_id: Some(wh),
@@ -491,7 +491,7 @@ pub async fn ensure_default_inventory(
 - **Teste**: `test_inventory_triggers_append_only_explicit_update_delete` (UPDATE e DELETE em `stock_movement`) -> **PASS**.
 
 <!-- prettier-ignore -->
-<!-- snippet: crates/store-sqlite/src/lib.rs:8232-8264 -->
+<!-- snippet: crates/store-sqlite/src/lib.rs:8232-8264@3a3689d -->
 ```rust
         .bind(mov_id)
         .bind(&tenant_id)
@@ -533,7 +533,7 @@ pub async fn ensure_default_inventory(
 - **Teste**: `test_inventory_financial_redaction_across_roles_owner_stock_tech` -> **PASS**.
 
 <!-- prettier-ignore -->
-<!-- snippet: crates/store-sqlite/src/lib.rs:8474-8496 -->
+<!-- snippet: crates/store-sqlite/src/lib.rs:8474-8496@3a3689d -->
 ```rust
         let model_id = &created_by_owner.model.id;
 
@@ -610,7 +610,7 @@ pub async fn ensure_default_inventory(
 - **Teste**: `test_inventory_partial_unique_constraints_and_soft_delete` -> **PASS**.
 
 <!-- prettier-ignore -->
-<!-- snippet: crates/store-sqlite/src/lib.rs:8975-9014 -->
+<!-- snippet: crates/store-sqlite/src/lib.rs:8975-9014@3a3689d -->
 ```rust
         // Modelo DIFERENTE com mesmo serial -> SUCESSO (série é única POR modelo)
         let dup_serial_diff_model_res = sqlx::query(
