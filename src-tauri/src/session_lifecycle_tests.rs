@@ -3798,3 +3798,352 @@ async fn test_inventory_tuple_cursor_pagination_and_search_escape() {
         eventrent_core::CoreError::Validation(_)
     ));
 }
+
+#[tokio::test]
+async fn test_inventory_default_warehouse_transactional_guarantees_and_block_rules() {
+    let (app_state, _guard, _tenant_id, owner_session, _db_path) = setup_real_app_state().await;
+
+    // 1. O tenant já possui um depósito padrão inicial (criado no setup/seed)
+    let default_initial = app_state
+        .services
+        .stores
+        .inventory
+        .get_default_warehouse(&owner_session.tenant_id)
+        .await
+        .unwrap()
+        .expect("Tenant deve possuir um depósito padrão inicial");
+    assert!(default_initial.is_default);
+    assert!(default_initial.active);
+
+    // 2. Criar depósito secundário B
+    let wh_b = app_state
+        .services
+        .create_warehouse(
+            &owner_session,
+            &eventrent_core::domain::inventory::CreateWarehouseInput {
+                name: "Depósito Secundário B".to_string(),
+                code: "DEP-SEC-B".to_string(),
+                description: Some("Depósito auxiliar para testes".to_string()),
+                address_line1: None,
+                address_line2: None,
+                city: None,
+                state: None,
+                postal_code: None,
+                is_default: Some(false),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(!wh_b.is_default);
+
+    // 3. Tentativa de inativar o depósito padrão deve falhar com Conflict
+    let inactivate_default_err = app_state
+        .services
+        .update_warehouse(
+            &owner_session,
+            &default_initial.id,
+            &eventrent_core::domain::inventory::UpdateWarehouseInput {
+                expected_updated_at: default_initial.updated_at.clone(),
+                name: default_initial.name.clone(),
+                code: default_initial.code.clone(),
+                description: default_initial.description.clone(),
+                address_line1: default_initial.address_line1.clone(),
+                address_line2: default_initial.address_line2.clone(),
+                city: default_initial.city.clone(),
+                state: default_initial.state.clone(),
+                postal_code: default_initial.postal_code.clone(),
+                active: Some(false),
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            inactivate_default_err,
+            eventrent_core::CoreError::Conflict(_)
+        ),
+        "Inativar depósito padrão deve retornar Conflict"
+    );
+
+    // 4. Tentativa de excluir o depósito padrão deve falhar com Conflict
+    let delete_default_err = app_state
+        .services
+        .delete_warehouse(&owner_session, &default_initial.id)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(delete_default_err, eventrent_core::CoreError::Conflict(_)),
+        "Excluir depósito padrão deve retornar Conflict"
+    );
+
+    // 5. Troca atômica de depósito padrão para B
+    app_state
+        .services
+        .set_default_warehouse(&owner_session, &wh_b.id)
+        .await
+        .unwrap();
+
+    let new_default = app_state
+        .services
+        .stores
+        .inventory
+        .get_default_warehouse(&owner_session.tenant_id)
+        .await
+        .unwrap()
+        .expect("Tenant deve continuar tendo um depósito padrão");
+    assert_eq!(new_default.id, wh_b.id);
+    assert!(new_default.is_default);
+
+    // O depósito inicial não é mais padrão
+    let initial_wh_refreshed = app_state
+        .services
+        .get_warehouse(&owner_session, &default_initial.id)
+        .await
+        .unwrap();
+    assert!(!initial_wh_refreshed.is_default);
+
+    // 6. Idempotência ao definir B novamente como padrão
+    app_state
+        .services
+        .set_default_warehouse(&owner_session, &wh_b.id)
+        .await
+        .unwrap();
+
+    // 7. Tentativa de definir depósito inativo como padrão deve falhar com Validation
+    let wh_inactive = app_state
+        .services
+        .create_warehouse(
+            &owner_session,
+            &eventrent_core::domain::inventory::CreateWarehouseInput {
+                name: "Depósito Inativo Teste".to_string(),
+                code: "DEP-INAT".to_string(),
+                description: None,
+                address_line1: None,
+                address_line2: None,
+                city: None,
+                state: None,
+                postal_code: None,
+                is_default: Some(false),
+            },
+        )
+        .await
+        .unwrap();
+
+    // Inativa o depósito wh_inactive
+    app_state
+        .services
+        .update_warehouse(
+            &owner_session,
+            &wh_inactive.id,
+            &eventrent_core::domain::inventory::UpdateWarehouseInput {
+                expected_updated_at: wh_inactive.updated_at.clone(),
+                name: wh_inactive.name.clone(),
+                code: wh_inactive.code.clone(),
+                description: None,
+                address_line1: None,
+                address_line2: None,
+                city: None,
+                state: None,
+                postal_code: None,
+                active: Some(false),
+            },
+        )
+        .await
+        .unwrap();
+
+    let set_inactive_err = app_state
+        .services
+        .set_default_warehouse(&owner_session, &wh_inactive.id)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(set_inactive_err, eventrent_core::CoreError::Validation(_)),
+        "Definir depósito inativo como padrão deve retornar Validation"
+    );
+
+    // 8. Criar categoria e modelo para testar bloqueio de exclusão com unidades e com saldo
+    let cat = app_state
+        .services
+        .create_category(
+            &owner_session,
+            &eventrent_core::domain::catalog::CreateCategoryInput {
+                name: "Iluminação R6 Test".to_string(),
+                parent_id: None,
+                description: None,
+                active: true,
+                sort_order: 1,
+            },
+        )
+        .await
+        .unwrap();
+
+    let model_unit = app_state
+        .services
+        .create_equipment_model(
+            &owner_session,
+            &eventrent_core::CreateEquipmentModelInput {
+                category_id: cat.id.clone(),
+                brand_id: None,
+                name: "Par LED R6 Test".to_string(),
+                model_code: Some("LED-R6-01".to_string()),
+                sku: None,
+                ean: None,
+                ncm: None,
+                description: None,
+                control_mode: eventrent_core::ControlMode::Serialized,
+                weight_kg: None,
+                length_cm: None,
+                width_cm: None,
+                height_cm: None,
+                power_watts: None,
+                voltage: None,
+                amperage: None,
+                requires_case: false,
+                units_per_case: None,
+                daily_rate_cents: Some(8000),
+                cost_price_cents: None,
+                replacement_value_cents: None,
+                active: true,
+                attribute_values: vec![],
+            },
+        )
+        .await
+        .unwrap();
+
+    // 8.1 Depósito C com unidade física vinculada não pode ser excluído
+    let wh_c = app_state
+        .services
+        .create_warehouse(
+            &owner_session,
+            &eventrent_core::domain::inventory::CreateWarehouseInput {
+                name: "Depósito C Com Unidades".to_string(),
+                code: "DEP-C-UN".to_string(),
+                description: None,
+                address_line1: None,
+                address_line2: None,
+                city: None,
+                state: None,
+                postal_code: None,
+                is_default: Some(false),
+            },
+        )
+        .await
+        .unwrap();
+
+    let _unit = app_state
+        .services
+        .create_equipment_unit(
+            &owner_session,
+            &eventrent_core::domain::inventory::CreateEquipmentUnitInput {
+                equipment_model_id: model_unit.model.id.clone(),
+                warehouse_id: Some(wh_c.id.clone()),
+                serial_number: Some("SN-R6-C01".to_string()),
+                physical_condition: Some(eventrent_core::domain::inventory::PhysicalCondition::New),
+                notes: None,
+                acquisition_date: None,
+                warranty_expires_at: None,
+                acquisition_cost_cents: None,
+                supplier_id: None,
+                invoice_number: None,
+                origin: None,
+                return_by: None,
+                usage_hours: None,
+                location_note: None,
+            },
+        )
+        .await
+        .unwrap();
+
+    let del_c_err = app_state
+        .services
+        .delete_warehouse(&owner_session, &wh_c.id)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(del_c_err, eventrent_core::CoreError::Conflict(_)),
+        "Excluir depósito com unidades vinculadas deve retornar Conflict"
+    );
+
+    // 8.2 Depósito D com saldo quantitativo não pode ser excluído
+    let model_bulk = app_state
+        .services
+        .create_equipment_model(
+            &owner_session,
+            &eventrent_core::CreateEquipmentModelInput {
+                category_id: cat.id.clone(),
+                brand_id: None,
+                name: "Cabo DMX Bulk R6".to_string(),
+                model_code: Some("CABO-DMX-R6".to_string()),
+                sku: None,
+                ean: None,
+                ncm: None,
+                description: None,
+                control_mode: eventrent_core::ControlMode::Quantity,
+                weight_kg: None,
+                length_cm: None,
+                width_cm: None,
+                height_cm: None,
+                power_watts: None,
+                voltage: None,
+                amperage: None,
+                requires_case: false,
+                units_per_case: None,
+                daily_rate_cents: Some(1000),
+                cost_price_cents: None,
+                replacement_value_cents: None,
+                active: true,
+                attribute_values: vec![],
+            },
+        )
+        .await
+        .unwrap();
+
+    let wh_d = app_state
+        .services
+        .create_warehouse(
+            &owner_session,
+            &eventrent_core::domain::inventory::CreateWarehouseInput {
+                name: "Depósito D Com Saldo".to_string(),
+                code: "DEP-D-BAL".to_string(),
+                description: None,
+                address_line1: None,
+                address_line2: None,
+                city: None,
+                state: None,
+                postal_code: None,
+                is_default: Some(false),
+            },
+        )
+        .await
+        .unwrap();
+
+    app_state
+        .services
+        .record_stock_movement(
+            &owner_session,
+            &eventrent_core::domain::inventory::RecordStockMovementInput {
+                equipment_model_id: model_bulk.model.id.clone(),
+                equipment_unit_id: None,
+                from_warehouse_id: None,
+                to_warehouse_id: Some(wh_d.id.clone()),
+                movement_type: eventrent_core::domain::inventory::StockMovementType::PurchaseIn,
+                quantity: 10,
+                previous_unit_status: None,
+                new_unit_status: None,
+                reason: "Entrada de estoque bulk".to_string(),
+                reference_id: None,
+            },
+        )
+        .await
+        .unwrap();
+
+    let del_d_err = app_state
+        .services
+        .delete_warehouse(&owner_session, &wh_d.id)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(del_d_err, eventrent_core::CoreError::Conflict(_)),
+        "Excluir depósito com saldo de estoque deve retornar Conflict"
+    );
+}

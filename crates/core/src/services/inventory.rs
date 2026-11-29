@@ -170,6 +170,11 @@ impl CoreServices {
                 updated.state = inp.state.as_ref().map(|s| s.trim().to_uppercase());
                 updated.postal_code = inp.postal_code.as_ref().map(|p| p.trim().to_string());
                 if let Some(act) = inp.active {
+                    if updated.is_default && !act {
+                        return Err(CoreError::Conflict(
+                            "Não é possível inativar o depósito padrão do tenant.".to_string(),
+                        ));
+                    }
                     updated.active = act;
                 }
                 updated.updated_at = Utc::now().to_rfc3339();
@@ -262,7 +267,7 @@ impl CoreServices {
                     .ok_or_else(|| CoreError::NotFound(format!("Depósito '{wh_id}' não encontrado.")))?;
 
                 if wh.is_default {
-                    return Err(CoreError::Validation(
+                    return Err(CoreError::Conflict(
                         "O depósito padrão do tenant não pode ser excluído.".to_string(),
                     ));
                 }
@@ -288,7 +293,6 @@ impl CoreServices {
                         &session.tenant_id,
                         &EquipmentUnitFilter {
                             warehouse_id: Some(wh_id.clone()),
-                            active_only: Some(true),
                             ..Default::default()
                         },
                     )

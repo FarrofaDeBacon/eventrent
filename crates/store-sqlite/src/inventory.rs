@@ -233,10 +233,32 @@ impl InventoryStore for SqliteStore {
     }
 
     async fn set_default_warehouse(&self, tenant_id: &str, id: &str) -> Result<()> {
+        let check_q =
+            sqlx::query("SELECT active, deleted_at FROM warehouse WHERE tenant_id = ? AND id = ?")
+                .bind(tenant_id)
+                .bind(id);
+        let row = self
+            .fetch_optional(check_q)
+            .await?
+            .ok_or_else(|| CoreError::NotFound(format!("Depósito '{id}' não encontrado.")))?;
+        let active: bool = row.get("active");
+        let deleted_at: Option<String> = row.get("deleted_at");
+        if deleted_at.is_some() {
+            return Err(CoreError::NotFound(format!(
+                "Depósito '{id}' não encontrado."
+            )));
+        }
+        if !active {
+            return Err(CoreError::Validation(
+                "Um depósito inativo não pode ser definido como padrão.".to_string(),
+            ));
+        }
+
         let q_unset = sqlx::query(
-            "UPDATE warehouse SET is_default = 0 WHERE tenant_id = ? AND is_default = 1",
+            "UPDATE warehouse SET is_default = 0 WHERE tenant_id = ? AND is_default = 1 AND id != ?",
         )
-        .bind(tenant_id);
+        .bind(tenant_id)
+        .bind(id);
         self.execute(q_unset).await?;
 
         let now = Utc::now().to_rfc3339();
