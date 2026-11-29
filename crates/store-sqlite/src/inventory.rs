@@ -410,18 +410,29 @@ impl InventoryStore for SqliteStore {
         if let Some(true) = filter.active_only {
             qb.push(" AND active = 1 ");
         }
-        let search_term = filter
-            .search
-            .as_ref()
-            .map(|s| format!("%{}%", s.trim().to_uppercase()));
-        if let Some(ref term) = search_term {
-            qb.push(" AND (patrimony_tag LIKE ").push_bind(term);
-            qb.push(" OR serial_number LIKE ")
-                .push_bind(term)
-                .push(") ");
+        if let Some(ref s) = filter.search {
+            let s_trimmed: String = s.chars().take(100).collect();
+            let terms: Vec<&str> = s_trimmed.split_whitespace().take(8).collect();
+            for term in terms {
+                let mut escaped = String::with_capacity(term.len());
+                for ch in term.chars() {
+                    if matches!(ch, '%' | '_' | '\\') {
+                        escaped.push('\\');
+                    }
+                    escaped.push(ch);
+                }
+                let pattern = format!("%{}%", escaped.to_uppercase());
+                qb.push(" AND (patrimony_tag LIKE ");
+                qb.push_bind(pattern.clone());
+                qb.push(" ESCAPE '\\' OR serial_number LIKE ");
+                qb.push_bind(pattern);
+                qb.push(" ESCAPE '\\') ");
+            }
         }
 
-        qb.push(" ORDER BY patrimony_tag ASC");
+        qb.push(" ORDER BY patrimony_tag ASC, id ASC LIMIT ");
+        let limit = filter.limit.unwrap_or(500).min(500);
+        qb.push_bind(limit as i64);
 
         let query = qb.build();
         let rows = self.fetch_all(query).await?;
@@ -474,28 +485,42 @@ impl InventoryStore for SqliteStore {
             qb.push(" AND u.active = 1 ");
         }
 
-        // R7: Busca com suporte a até 8 termos em 100 caracteres
+        // R5: Busca com escape rigoroso de metacaracteres LIKE (%, _, \) e limite de 8 termos
         if let Some(ref s) = filter.search {
             let s_trimmed: String = s.chars().take(100).collect();
             let terms: Vec<&str> = s_trimmed.split_whitespace().take(8).collect();
             for term in terms {
-                let pattern = format!("%{}%", term.to_uppercase());
+                let mut escaped = String::with_capacity(term.len());
+                for ch in term.chars() {
+                    if matches!(ch, '%' | '_' | '\\') {
+                        escaped.push('\\');
+                    }
+                    escaped.push(ch);
+                }
+                let pattern = format!("%{}%", escaped.to_uppercase());
                 qb.push(" AND (u.patrimony_tag LIKE ");
                 qb.push_bind(pattern.clone());
-                qb.push(" OR u.serial_number LIKE ");
+                qb.push(" ESCAPE '\\' OR u.serial_number LIKE ");
                 qb.push_bind(pattern.clone());
-                qb.push(" OR UPPER(m.name) LIKE ");
+                qb.push(" ESCAPE '\\' OR UPPER(m.name) LIKE ");
                 qb.push_bind(pattern);
-                qb.push(") ");
+                qb.push(" ESCAPE '\\') ");
             }
         }
 
-        // Paginação estável por cursor
-        if let Some(ref cur) = filter.cursor {
-            qb.push(" AND u.patrimony_tag > ").push_bind(cur.clone());
+        // Paginação estável por cursor tupla (patrimony_tag, id)
+        if let Some(ref cur_str) = filter.cursor {
+            let cur = eventrent_core::domain::inventory::EquipmentUnitCursor::decode(cur_str)?;
+            qb.push(" AND (u.patrimony_tag > ");
+            qb.push_bind(cur.patrimony_tag.clone());
+            qb.push(" OR (u.patrimony_tag = ");
+            qb.push_bind(cur.patrimony_tag);
+            qb.push(" AND u.id > ");
+            qb.push_bind(cur.id);
+            qb.push(")) ");
         }
 
-        qb.push(" ORDER BY u.patrimony_tag ASC LIMIT ");
+        qb.push(" ORDER BY u.patrimony_tag ASC, u.id ASC LIMIT ");
         qb.push_bind((limit + 1) as i64);
 
         let query = qb.build();
@@ -519,7 +544,13 @@ impl InventoryStore for SqliteStore {
         }
 
         let next_cursor = if has_more {
-            items.last().map(|i| i.unit.patrimony_tag.clone())
+            items.last().map(|i| {
+                eventrent_core::domain::inventory::EquipmentUnitCursor::new(
+                    &i.unit.patrimony_tag,
+                    &i.unit.id,
+                )
+                .encode()
+            })
         } else {
             None
         };

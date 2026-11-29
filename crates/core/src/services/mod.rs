@@ -3496,7 +3496,7 @@ fn duplicate_document_conflict_error(session: &SessionInfo, existing: &Customer)
     }
 }
 
-fn validate_search_query_limits(query: Option<&str>) -> Result<()> {
+pub(crate) fn validate_search_query_limits(query: Option<&str>) -> Result<()> {
     if let Some(q) = query {
         let trimmed = q.trim();
         if trimmed.chars().count() > 100 {

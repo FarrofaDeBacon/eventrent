@@ -331,6 +331,14 @@ impl CoreServices {
         filter: &EquipmentUnitFilter,
     ) -> Result<EquipmentUnitListPage> {
         self.check_session_and_permission(session, PERM_INVENTORY_READ)?;
+        crate::services::validate_search_query_limits(filter.search.as_deref())?;
+        if let Some(l) = filter.limit {
+            if l > 500 {
+                return Err(CoreError::Validation(
+                    "Limite de itens não pode exceder 500.".to_string(),
+                ));
+            }
+        }
         let mut page = self
             .stores
             .inventory

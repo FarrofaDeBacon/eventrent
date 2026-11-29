@@ -3522,3 +3522,279 @@ async fn test_inventory_financial_redaction_and_json_serialization_all_roles() {
     );
     assert!(!json_list_u_tech.contains("280000") && !json_list_u_tech.contains("NF-SECRET-99999"));
 }
+
+#[tokio::test]
+async fn test_inventory_tuple_cursor_pagination_and_search_escape() {
+    let (app_state, _guard, _tenant_id, owner_session, _db_path) = setup_real_app_state().await;
+
+    let wh = app_state
+        .services
+        .create_warehouse(
+            &owner_session,
+            &eventrent_core::domain::inventory::CreateWarehouseInput {
+                name: "Depósito Paginação".to_string(),
+                code: "WH-PAG".to_string(),
+                description: None,
+                address_line1: None,
+                address_line2: None,
+                city: None,
+                state: None,
+                postal_code: None,
+                is_default: Some(false),
+            },
+        )
+        .await
+        .unwrap();
+
+    let cat = app_state
+        .services
+        .create_category(
+            &owner_session,
+            &eventrent_core::domain::catalog::CreateCategoryInput {
+                name: "Microfonia".to_string(),
+                parent_id: None,
+                description: None,
+                active: true,
+                sort_order: 1,
+            },
+        )
+        .await
+        .unwrap();
+
+    let model = app_state
+        .services
+        .create_equipment_model(
+            &owner_session,
+            &eventrent_core::CreateEquipmentModelInput {
+                category_id: cat.id.clone(),
+                brand_id: None,
+                name: "Transmissor Sem Fio".to_string(),
+                model_code: Some("TX-WIRELESS".to_string()),
+                sku: None,
+                ean: None,
+                ncm: None,
+                description: None,
+                control_mode: eventrent_core::ControlMode::Serialized,
+                weight_kg: None,
+                length_cm: None,
+                width_cm: None,
+                height_cm: None,
+                power_watts: None,
+                voltage: None,
+                amperage: None,
+                requires_case: false,
+                units_per_case: None,
+                daily_rate_cents: Some(8000),
+                cost_price_cents: Some(150000),
+                replacement_value_cents: Some(250000),
+                active: true,
+                attribute_values: vec![],
+            },
+        )
+        .await
+        .unwrap();
+
+    // 1. Criação de 15 unidades físicas
+    let mut created_unit_ids = Vec::new();
+    for i in 1..=15 {
+        let serial = if i == 1 {
+            "SN%SPECIAL_ONE".to_string()
+        } else if i == 2 {
+            "SN_SPECIAL_TWO".to_string()
+        } else {
+            format!("SN-STD-{i:03}")
+        };
+
+        let u = app_state
+            .services
+            .create_equipment_unit(
+                &owner_session,
+                &eventrent_core::domain::inventory::CreateEquipmentUnitInput {
+                    equipment_model_id: model.model.id.clone(),
+                    warehouse_id: Some(wh.id.clone()),
+                    serial_number: Some(serial),
+                    physical_condition: Some(
+                        eventrent_core::domain::inventory::PhysicalCondition::New,
+                    ),
+                    notes: None,
+                    acquisition_date: None,
+                    warranty_expires_at: None,
+                    acquisition_cost_cents: None,
+                    supplier_id: None,
+                    invoice_number: None,
+                    origin: None,
+                    return_by: None,
+                    usage_hours: None,
+                    location_note: None,
+                },
+            )
+            .await
+            .unwrap();
+        created_unit_ids.push(u.id);
+    }
+
+    // 2. Paginação estável de 5 em 5 itens usando cursor base64 tupla (patrimony_tag, id)
+    let mut paginated_ids = Vec::new();
+    let mut cursor: Option<String> = None;
+    let mut pages_count = 0;
+
+    loop {
+        let page = app_state
+            .services
+            .list_equipment_units(
+                &owner_session,
+                &eventrent_core::domain::inventory::EquipmentUnitFilter {
+                    equipment_model_id: Some(model.model.id.clone()),
+                    warehouse_id: Some(wh.id.clone()),
+                    status: None,
+                    search: None,
+                    active_only: Some(true),
+                    limit: Some(5),
+                    cursor: cursor.clone(),
+                },
+            )
+            .await
+            .unwrap();
+
+        pages_count += 1;
+        for item in &page.items {
+            paginated_ids.push(item.unit.id.clone());
+        }
+
+        if !page.has_more || page.next_cursor.is_none() {
+            break;
+        }
+        cursor = page.next_cursor;
+    }
+
+    assert_eq!(
+        pages_count, 3,
+        "Devem ser exatamente 3 páginas de 5 itens para 15 unidades"
+    );
+    assert_eq!(
+        paginated_ids.len(),
+        15,
+        "Total de unidades paginadas deve ser exatamente 15"
+    );
+    assert_eq!(
+        paginated_ids, created_unit_ids,
+        "A ordem e conjunto de unidades paginadas por tupla deve ser idêntica e sem duplicatas"
+    );
+
+    // 3. Validação de Escape de Metacaracteres LIKE: '%' e '_'
+    // Busca por "SN%" literal deve encontrar apenas "SN%SPECIAL_ONE"
+    let search_percent = app_state
+        .services
+        .list_equipment_units(
+            &owner_session,
+            &eventrent_core::domain::inventory::EquipmentUnitFilter {
+                equipment_model_id: Some(model.model.id.clone()),
+                warehouse_id: Some(wh.id.clone()),
+                status: None,
+                search: Some("SN%".to_string()),
+                active_only: Some(true),
+                limit: Some(50),
+                cursor: None,
+            },
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(search_percent.items.len(), 1);
+    assert_eq!(
+        search_percent.items[0].unit.serial_number.as_deref(),
+        Some("SN%SPECIAL_ONE")
+    );
+
+    // Busca por "SPECIAL_TWO" literal deve encontrar apenas "SN_SPECIAL_TWO"
+    let search_underscore = app_state
+        .services
+        .list_equipment_units(
+            &owner_session,
+            &eventrent_core::domain::inventory::EquipmentUnitFilter {
+                equipment_model_id: Some(model.model.id.clone()),
+                warehouse_id: Some(wh.id.clone()),
+                status: None,
+                search: Some("SPECIAL_TWO".to_string()),
+                active_only: Some(true),
+                limit: Some(50),
+                cursor: None,
+            },
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(search_underscore.items.len(), 1);
+    assert_eq!(
+        search_underscore.items[0].unit.serial_number.as_deref(),
+        Some("SN_SPECIAL_TWO")
+    );
+
+    // 4. Validação de Limites de Busca e Limite de Itens
+    // A) Mais de 8 palavras na busca -> Validation
+    let err_words = app_state
+        .services
+        .list_equipment_units(
+            &owner_session,
+            &eventrent_core::domain::inventory::EquipmentUnitFilter {
+                equipment_model_id: None,
+                warehouse_id: None,
+                status: None,
+                search: Some("um dois tres quatro cinco seis sete oito nove".to_string()),
+                active_only: None,
+                limit: None,
+                cursor: None,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        err_words,
+        eventrent_core::CoreError::Validation(_)
+    ));
+
+    // B) Mais de 100 caracteres na busca -> Validation
+    let long_search = "a".repeat(101);
+    let err_chars = app_state
+        .services
+        .list_equipment_units(
+            &owner_session,
+            &eventrent_core::domain::inventory::EquipmentUnitFilter {
+                equipment_model_id: None,
+                warehouse_id: None,
+                status: None,
+                search: Some(long_search),
+                active_only: None,
+                limit: None,
+                cursor: None,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        err_chars,
+        eventrent_core::CoreError::Validation(_)
+    ));
+
+    // C) Limit superior a 500 -> Validation
+    let err_limit = app_state
+        .services
+        .list_equipment_units(
+            &owner_session,
+            &eventrent_core::domain::inventory::EquipmentUnitFilter {
+                equipment_model_id: None,
+                warehouse_id: None,
+                status: None,
+                search: None,
+                active_only: None,
+                limit: Some(501),
+                cursor: None,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        err_limit,
+        eventrent_core::CoreError::Validation(_)
+    ));
+}

@@ -1,3 +1,5 @@
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 
 use crate::domain::user::SessionInfo;
@@ -476,6 +478,46 @@ pub struct EquipmentUnitListPage {
     pub items: Vec<EquipmentUnitDetails>,
     pub next_cursor: Option<String>,
     pub has_more: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EquipmentUnitCursor {
+    pub patrimony_tag: String,
+    pub id: String,
+}
+
+impl EquipmentUnitCursor {
+    pub fn new(patrimony_tag: impl Into<String>, id: impl Into<String>) -> Self {
+        Self {
+            patrimony_tag: patrimony_tag.into(),
+            id: id.into(),
+        }
+    }
+
+    pub fn encode(&self) -> String {
+        let json = serde_json::to_string(self).unwrap_or_default();
+        URL_SAFE_NO_PAD.encode(json.as_bytes())
+    }
+
+    pub fn decode(cursor_str: &str) -> Result<Self> {
+        let trimmed = cursor_str.trim();
+        if trimmed.is_empty() {
+            return Err(CoreError::Validation(
+                "Cursor de paginação inválido ou vazio.".to_string(),
+            ));
+        }
+        let bytes = URL_SAFE_NO_PAD.decode(trimmed).map_err(|_| {
+            CoreError::Validation("Cursor de paginação inválido ou adulterado.".to_string())
+        })?;
+        let decoded: Self = serde_json::from_slice(&bytes)
+            .map_err(|_| CoreError::Validation("Cursor de paginação malformado.".to_string()))?;
+        if decoded.id.trim().is_empty() || decoded.patrimony_tag.trim().is_empty() {
+            return Err(CoreError::Validation(
+                "Cursor de paginação inválido: identificador ausente.".to_string(),
+            ));
+        }
+        Ok(decoded)
+    }
 }
 
 // ==========================================
