@@ -2966,3 +2966,559 @@ async fn test_inventory_database_trigger_blocks_negative_balance_when_service_by
         msg_insert
     );
 }
+
+#[tokio::test]
+async fn test_inventory_financial_redaction_and_json_serialization_all_roles() {
+    let (app_state, _guard, tenant_id, owner_session, _db_path) = setup_real_app_state().await;
+
+    // 1. Provisiona sessões para os 4 papéis do sistema
+    // A) Financeiro
+    let fin_role = app_state
+        .services
+        .stores
+        .roles
+        .find_by_slug(&tenant_id, "finance")
+        .await
+        .unwrap()
+        .expect("Papel finance deve existir");
+
+    let _fin_user = app_state
+        .services
+        .create_user(
+            &owner_session,
+            &CreateUserInput {
+                name: "Carlos Financeiro".to_string(),
+                email: "carlos.fin@real.local".to_string(),
+                password: "SenhaSegura123!".to_string(),
+                role_id: fin_role.id.clone(),
+            },
+        )
+        .await
+        .unwrap();
+
+    let fin_session = app_state
+        .services
+        .login(
+            &tenant_id,
+            &LoginInput {
+                email: "carlos.fin@real.local".to_string(),
+                password: "SenhaSegura123!".to_string(),
+            },
+            &LoginPolicy::default(),
+            30,
+        )
+        .await
+        .unwrap();
+
+    // B) Estoque
+    let wh_role = app_state
+        .services
+        .stores
+        .roles
+        .find_by_slug(&tenant_id, "warehouse")
+        .await
+        .unwrap()
+        .expect("Papel warehouse deve existir");
+
+    let _stock_user = app_state
+        .services
+        .create_user(
+            &owner_session,
+            &CreateUserInput {
+                name: "Marcos Estoquista".to_string(),
+                email: "marcos.wh@real.local".to_string(),
+                password: "SenhaSegura123!".to_string(),
+                role_id: wh_role.id.clone(),
+            },
+        )
+        .await
+        .unwrap();
+
+    let stock_session = app_state
+        .services
+        .login(
+            &tenant_id,
+            &LoginInput {
+                email: "marcos.wh@real.local".to_string(),
+                password: "SenhaSegura123!".to_string(),
+            },
+            &LoginPolicy::default(),
+            30,
+        )
+        .await
+        .unwrap();
+
+    // C) Técnico
+    let tech_role = app_state
+        .services
+        .stores
+        .roles
+        .find_by_slug(&tenant_id, "technician")
+        .await
+        .unwrap()
+        .expect("Papel technician deve existir");
+
+    let _tech_user = app_state
+        .services
+        .create_user(
+            &owner_session,
+            &CreateUserInput {
+                name: "Lucas Tecnico".to_string(),
+                email: "lucas.tech@real.local".to_string(),
+                password: "SenhaSegura123!".to_string(),
+                role_id: tech_role.id.clone(),
+            },
+        )
+        .await
+        .unwrap();
+
+    let tech_session = app_state
+        .services
+        .login(
+            &tenant_id,
+            &LoginInput {
+                email: "lucas.tech@real.local".to_string(),
+                password: "SenhaSegura123!".to_string(),
+            },
+            &LoginPolicy::default(),
+            30,
+        )
+        .await
+        .unwrap();
+
+    // 2. Modelo de Equipamento
+    let cat = app_state
+        .services
+        .create_category(
+            &owner_session,
+            &eventrent_core::domain::catalog::CreateCategoryInput {
+                name: "Painéis de LED".to_string(),
+                parent_id: None,
+                description: None,
+                active: true,
+                sort_order: 1,
+            },
+        )
+        .await
+        .unwrap();
+
+    // Estoque tenta criar modelo com dados financeiros -> FORBIDDEN
+    let forbidden_stock_model = app_state
+        .services
+        .create_equipment_model(
+            &stock_session,
+            &eventrent_core::CreateEquipmentModelInput {
+                category_id: cat.id.clone(),
+                brand_id: None,
+                name: "Painel P3.91 Outdoor".to_string(),
+                model_code: Some("LED-P391-OUT".to_string()),
+                sku: None,
+                ean: None,
+                ncm: None,
+                description: None,
+                control_mode: eventrent_core::ControlMode::Serialized,
+                weight_kg: None,
+                length_cm: None,
+                width_cm: None,
+                height_cm: None,
+                power_watts: None,
+                voltage: None,
+                amperage: None,
+                requires_case: false,
+                units_per_case: None,
+                daily_rate_cents: Some(25000),
+                cost_price_cents: Some(300000),
+                replacement_value_cents: Some(450000),
+                active: true,
+                attribute_values: vec![],
+            },
+        )
+        .await;
+    assert!(
+        matches!(
+            forbidden_stock_model,
+            Err(eventrent_core::CoreError::Forbidden(_))
+        ),
+        "Estoquista não pode definir campos financeiros no modelo"
+    );
+
+    // Técnico tenta criar modelo -> FORBIDDEN
+    let forbidden_tech_model = app_state
+        .services
+        .create_equipment_model(
+            &tech_session,
+            &eventrent_core::CreateEquipmentModelInput {
+                category_id: cat.id.clone(),
+                brand_id: None,
+                name: "Painel P3.91 Outdoor".to_string(),
+                model_code: Some("LED-P391-OUT".to_string()),
+                sku: None,
+                ean: None,
+                ncm: None,
+                description: None,
+                control_mode: eventrent_core::ControlMode::Serialized,
+                weight_kg: None,
+                length_cm: None,
+                width_cm: None,
+                height_cm: None,
+                power_watts: None,
+                voltage: None,
+                amperage: None,
+                requires_case: false,
+                units_per_case: None,
+                daily_rate_cents: Some(25000),
+                cost_price_cents: Some(300000),
+                replacement_value_cents: Some(450000),
+                active: true,
+                attribute_values: vec![],
+            },
+        )
+        .await;
+    assert!(
+        matches!(
+            forbidden_tech_model,
+            Err(eventrent_core::CoreError::Forbidden(_))
+        ),
+        "Técnico não pode criar modelo de equipamento"
+    );
+
+    // Proprietário cria legitimamente com valores confidenciais
+    let created_model = app_state
+        .services
+        .create_equipment_model(
+            &owner_session,
+            &eventrent_core::CreateEquipmentModelInput {
+                category_id: cat.id.clone(),
+                brand_id: None,
+                name: "Painel P3.91 Outdoor".to_string(),
+                model_code: Some("LED-P391-OUT".to_string()),
+                sku: None,
+                ean: None,
+                ncm: None,
+                description: None,
+                control_mode: eventrent_core::ControlMode::Serialized,
+                weight_kg: None,
+                length_cm: None,
+                width_cm: None,
+                height_cm: None,
+                power_watts: None,
+                voltage: None,
+                amperage: None,
+                requires_case: false,
+                units_per_case: None,
+                daily_rate_cents: Some(25000),
+                cost_price_cents: Some(300000),
+                replacement_value_cents: Some(450000),
+                active: true,
+                attribute_values: vec![],
+            },
+        )
+        .await
+        .unwrap();
+
+    let model_id = &created_model.model.id;
+
+    // Redação Financeira em Consultas de Modelo & Serialização JSON
+    // A) get_equipment_model
+    let get_owner = app_state
+        .services
+        .get_equipment_model(&owner_session, model_id)
+        .await
+        .unwrap();
+    let get_fin = app_state
+        .services
+        .get_equipment_model(&fin_session, model_id)
+        .await
+        .unwrap();
+    let get_stock = app_state
+        .services
+        .get_equipment_model(&stock_session, model_id)
+        .await
+        .unwrap();
+    let get_tech = app_state
+        .services
+        .get_equipment_model(&tech_session, model_id)
+        .await
+        .unwrap();
+
+    let json_owner = serde_json::to_string(&get_owner).unwrap();
+    let json_fin = serde_json::to_string(&get_fin).unwrap();
+    let json_stock = serde_json::to_string(&get_stock).unwrap();
+    let json_tech = serde_json::to_string(&get_tech).unwrap();
+
+    assert!(json_owner.contains("300000") && json_owner.contains("450000"));
+    assert!(json_fin.contains("300000") && json_fin.contains("450000"));
+    assert!(!json_stock.contains("300000") && !json_stock.contains("450000"));
+    assert!(!json_tech.contains("300000") && !json_tech.contains("450000"));
+    assert_eq!(get_stock.model.cost_price_cents, None);
+    assert_eq!(get_stock.model.replacement_value_cents, None);
+    assert_eq!(get_tech.model.cost_price_cents, None);
+    assert_eq!(get_tech.model.replacement_value_cents, None);
+
+    // B) list_equipment_models
+    let list_owner = app_state
+        .services
+        .list_equipment_models(
+            &owner_session,
+            &eventrent_core::CatalogListFilter::default(),
+        )
+        .await
+        .unwrap();
+    let list_fin = app_state
+        .services
+        .list_equipment_models(&fin_session, &eventrent_core::CatalogListFilter::default())
+        .await
+        .unwrap();
+    let list_stock = app_state
+        .services
+        .list_equipment_models(
+            &stock_session,
+            &eventrent_core::CatalogListFilter::default(),
+        )
+        .await
+        .unwrap();
+    let list_tech = app_state
+        .services
+        .list_equipment_models(&tech_session, &eventrent_core::CatalogListFilter::default())
+        .await
+        .unwrap();
+
+    let json_list_owner = serde_json::to_string(&list_owner).unwrap();
+    let json_list_fin = serde_json::to_string(&list_fin).unwrap();
+    let json_list_stock = serde_json::to_string(&list_stock).unwrap();
+    let json_list_tech = serde_json::to_string(&list_tech).unwrap();
+
+    assert!(json_list_owner.contains("300000") && json_list_owner.contains("450000"));
+    assert!(json_list_fin.contains("300000") && json_list_fin.contains("450000"));
+    assert!(!json_list_stock.contains("300000") && !json_list_stock.contains("450000"));
+    assert!(!json_list_tech.contains("300000") && !json_list_tech.contains("450000"));
+
+    // 3. Unidades Físicas
+    let wh = app_state
+        .services
+        .create_warehouse(
+            &owner_session,
+            &eventrent_core::domain::inventory::CreateWarehouseInput {
+                name: "Depósito Redação Financeira".to_string(),
+                code: "WH-RDF".to_string(),
+                description: None,
+                address_line1: None,
+                address_line2: None,
+                city: None,
+                state: None,
+                postal_code: None,
+                is_default: Some(false),
+            },
+        )
+        .await
+        .unwrap();
+
+    // Tentativa de criação de unidade com dados financeiros por Estoque -> FORBIDDEN
+    let forbidden_stock_unit = app_state
+        .services
+        .create_equipment_unit(
+            &stock_session,
+            &eventrent_core::domain::inventory::CreateEquipmentUnitInput {
+                equipment_model_id: model_id.clone(),
+                warehouse_id: Some(wh.id.clone()),
+                serial_number: Some("SN-LED-FORBIDDEN".to_string()),
+                physical_condition: Some(eventrent_core::domain::inventory::PhysicalCondition::New),
+                notes: None,
+                acquisition_date: None,
+                warranty_expires_at: None,
+                acquisition_cost_cents: Some(280000),
+                supplier_id: None,
+                invoice_number: Some("NF-FORBIDDEN-01".to_string()),
+                origin: None,
+                return_by: None,
+                usage_hours: None,
+                location_note: None,
+            },
+        )
+        .await;
+    assert!(
+        matches!(
+            forbidden_stock_unit,
+            Err(eventrent_core::CoreError::Forbidden(_))
+        ),
+        "Estoquista não pode definir dados financeiros na unidade"
+    );
+
+    // Tentativa de criação de unidade por Técnico -> FORBIDDEN (Técnico não possui inventory:manage)
+    let forbidden_tech_unit = app_state
+        .services
+        .create_equipment_unit(
+            &tech_session,
+            &eventrent_core::domain::inventory::CreateEquipmentUnitInput {
+                equipment_model_id: model_id.clone(),
+                warehouse_id: Some(wh.id.clone()),
+                serial_number: Some("SN-LED-TECH".to_string()),
+                physical_condition: Some(eventrent_core::domain::inventory::PhysicalCondition::New),
+                notes: None,
+                acquisition_date: None,
+                warranty_expires_at: None,
+                acquisition_cost_cents: None,
+                supplier_id: None,
+                invoice_number: None,
+                origin: None,
+                return_by: None,
+                usage_hours: None,
+                location_note: None,
+            },
+        )
+        .await;
+    assert!(
+        matches!(
+            forbidden_tech_unit,
+            Err(eventrent_core::CoreError::Forbidden(_))
+        ),
+        "Técnico não pode criar unidades físicas"
+    );
+
+    // Criação legítima pelo Proprietário com dados confidenciais
+    let created_unit = app_state
+        .services
+        .create_equipment_unit(
+            &owner_session,
+            &eventrent_core::domain::inventory::CreateEquipmentUnitInput {
+                equipment_model_id: model_id.clone(),
+                warehouse_id: Some(wh.id.clone()),
+                serial_number: Some("SN-LED-OWNER-001".to_string()),
+                physical_condition: Some(eventrent_core::domain::inventory::PhysicalCondition::New),
+                notes: None,
+                acquisition_date: None,
+                warranty_expires_at: None,
+                acquisition_cost_cents: Some(280000),
+                supplier_id: None,
+                invoice_number: Some("NF-SECRET-99999".to_string()),
+                origin: None,
+                return_by: None,
+                usage_hours: None,
+                location_note: None,
+            },
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(created_unit.acquisition_cost_cents, Some(280000));
+    assert_eq!(
+        created_unit.invoice_number.as_deref(),
+        Some("NF-SECRET-99999")
+    );
+
+    // Estoquista tenta alterar campos financeiros via update_equipment_unit -> FORBIDDEN
+    let forbidden_stock_update = app_state
+        .services
+        .update_equipment_unit(
+            &stock_session,
+            &created_unit.id,
+            &eventrent_core::domain::inventory::UpdateEquipmentUnitInput {
+                expected_updated_at: created_unit.updated_at.clone(),
+                warehouse_id: None,
+                serial_number: None,
+                status: None,
+                physical_condition: None,
+                notes: None,
+                acquisition_date: None,
+                warranty_expires_at: None,
+                origin: None,
+                return_by: None,
+                usage_hours: None,
+                location_note: None,
+                acquisition_cost_cents: Some(310000),
+                supplier_id: None,
+                invoice_number: None,
+                active: None,
+                status_change_reason: None,
+            },
+        )
+        .await;
+    assert!(
+        matches!(
+            forbidden_stock_update,
+            Err(eventrent_core::CoreError::Forbidden(_))
+        ),
+        "Estoquista não pode atualizar campos financeiros da unidade"
+    );
+
+    // Redação Financeira em Consultas de Unidade & Serialização JSON
+    // A) get_equipment_unit
+    let get_unit_owner = app_state
+        .services
+        .get_equipment_unit(&owner_session, &created_unit.id)
+        .await
+        .unwrap();
+    let get_unit_fin = app_state
+        .services
+        .get_equipment_unit(&fin_session, &created_unit.id)
+        .await
+        .unwrap();
+    let get_unit_stock = app_state
+        .services
+        .get_equipment_unit(&stock_session, &created_unit.id)
+        .await
+        .unwrap();
+    let get_unit_tech = app_state
+        .services
+        .get_equipment_unit(&tech_session, &created_unit.id)
+        .await
+        .unwrap();
+
+    let json_unit_owner = serde_json::to_string(&get_unit_owner).unwrap();
+    let json_unit_fin = serde_json::to_string(&get_unit_fin).unwrap();
+    let json_unit_stock = serde_json::to_string(&get_unit_stock).unwrap();
+    let json_unit_tech = serde_json::to_string(&get_unit_tech).unwrap();
+
+    assert!(json_unit_owner.contains("280000") && json_unit_owner.contains("NF-SECRET-99999"));
+    assert!(json_unit_fin.contains("280000") && json_unit_fin.contains("NF-SECRET-99999"));
+    assert!(!json_unit_stock.contains("280000") && !json_unit_stock.contains("NF-SECRET-99999"));
+    assert!(!json_unit_tech.contains("280000") && !json_unit_tech.contains("NF-SECRET-99999"));
+    assert_eq!(get_unit_stock.unit.acquisition_cost_cents, None);
+    assert_eq!(get_unit_stock.unit.invoice_number, None);
+    assert_eq!(get_unit_tech.unit.acquisition_cost_cents, None);
+    assert_eq!(get_unit_tech.unit.invoice_number, None);
+
+    // B) list_equipment_units
+    let unit_filter = eventrent_core::domain::inventory::EquipmentUnitFilter {
+        equipment_model_id: Some(model_id.clone()),
+        warehouse_id: Some(wh.id.clone()),
+        status: None,
+        search: None,
+        active_only: Some(true),
+        limit: Some(10),
+        cursor: None,
+    };
+
+    let list_unit_owner = app_state
+        .services
+        .list_equipment_units(&owner_session, &unit_filter)
+        .await
+        .unwrap();
+    let list_unit_fin = app_state
+        .services
+        .list_equipment_units(&fin_session, &unit_filter)
+        .await
+        .unwrap();
+    let list_unit_stock = app_state
+        .services
+        .list_equipment_units(&stock_session, &unit_filter)
+        .await
+        .unwrap();
+    let list_unit_tech = app_state
+        .services
+        .list_equipment_units(&tech_session, &unit_filter)
+        .await
+        .unwrap();
+
+    let json_list_u_owner = serde_json::to_string(&list_unit_owner).unwrap();
+    let json_list_u_fin = serde_json::to_string(&list_unit_fin).unwrap();
+    let json_list_u_stock = serde_json::to_string(&list_unit_stock).unwrap();
+    let json_list_u_tech = serde_json::to_string(&list_unit_tech).unwrap();
+
+    assert!(json_list_u_owner.contains("280000") && json_list_u_owner.contains("NF-SECRET-99999"));
+    assert!(json_list_u_fin.contains("280000") && json_list_u_fin.contains("NF-SECRET-99999"));
+    assert!(
+        !json_list_u_stock.contains("280000") && !json_list_u_stock.contains("NF-SECRET-99999")
+    );
+    assert!(!json_list_u_tech.contains("280000") && !json_list_u_tech.contains("NF-SECRET-99999"));
+}
