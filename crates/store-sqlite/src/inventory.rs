@@ -1,9 +1,10 @@
 use async_trait::async_trait;
 use chrono::Utc;
 use eventrent_core::{
-    format_patrimony_tag, CoreError, EquipmentUnit, EquipmentUnitDetails, EquipmentUnitFilter,
-    EquipmentUnitListPage, InventoryStore, PhysicalCondition, Result, StockBalance, StockMovement,
-    StockMovementFilter, StockMovementType, UnitOrigin, UnitStatus, Warehouse,
+    calculate_stock_balance_effect, format_patrimony_tag, CoreError, EquipmentUnit,
+    EquipmentUnitDetails, EquipmentUnitFilter, EquipmentUnitListPage, InventoryStore,
+    PhysicalCondition, Result, StockBalance, StockMovement, StockMovementFilter, StockMovementType,
+    UnitOrigin, UnitStatus, Warehouse,
 };
 use sqlx::{QueryBuilder, Row, Sqlite};
 use uuid::Uuid;
@@ -83,6 +84,17 @@ fn parse_stock_movement_row(row: &sqlx::sqlite::SqliteRow) -> Result<StockMoveme
     let m_type_raw: String = row.get("movement_type");
     let movement_type = StockMovementType::parse(&m_type_raw)?;
 
+    let prev_status_raw: Option<String> = row.get("previous_unit_status");
+    let previous_unit_status = match prev_status_raw {
+        Some(s) if !s.trim().is_empty() => Some(UnitStatus::parse(&s)?),
+        _ => None,
+    };
+    let new_status_raw: Option<String> = row.get("new_unit_status");
+    let new_unit_status = match new_status_raw {
+        Some(s) if !s.trim().is_empty() => Some(UnitStatus::parse(&s)?),
+        _ => None,
+    };
+
     Ok(StockMovement {
         id: row.get("id"),
         tenant_id: row.get("tenant_id"),
@@ -92,6 +104,8 @@ fn parse_stock_movement_row(row: &sqlx::sqlite::SqliteRow) -> Result<StockMoveme
         to_warehouse_id: row.get("to_warehouse_id"),
         movement_type,
         quantity: row.get("quantity"),
+        previous_unit_status,
+        new_unit_status,
         reason: row.get("reason"),
         reference_id: row.get("reference_id"),
         performed_by_user_id: row.get("performed_by_user_id"),
@@ -630,9 +644,9 @@ impl InventoryStore for SqliteStore {
             r#"
             INSERT INTO stock_movement (
                 id, tenant_id, equipment_model_id, equipment_unit_id, from_warehouse_id,
-                to_warehouse_id, movement_type, quantity, reason, reference_id,
-                performed_by_user_id, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                to_warehouse_id, movement_type, quantity, previous_unit_status, new_unit_status,
+                reason, reference_id, performed_by_user_id, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             "#,
         )
         .bind(&movement.id)
@@ -643,6 +657,8 @@ impl InventoryStore for SqliteStore {
         .bind(&movement.to_warehouse_id)
         .bind(movement.movement_type.as_str())
         .bind(movement.quantity)
+        .bind(movement.previous_unit_status.as_ref().map(|s| s.as_str()))
+        .bind(movement.new_unit_status.as_ref().map(|s| s.as_str()))
         .bind(&movement.reason)
         .bind(&movement.reference_id)
         .bind(&movement.performed_by_user_id)
@@ -650,82 +666,87 @@ impl InventoryStore for SqliteStore {
 
         self.execute(query).await?;
 
-        // 2. Atualiza saldos agregados em stock_balance
-        // A) Origem (subtração)
+        // 2. Calcula efeitos matemáticos no saldo através da função pura canônica do ADR-0018
+        let effect = calculate_stock_balance_effect(
+            movement.movement_type,
+            movement.quantity,
+            movement.from_warehouse_id.is_some(),
+            movement.to_warehouse_id.is_some(),
+            movement.previous_unit_status,
+            movement.new_unit_status,
+        );
+
+        // A) Origem
         if let Some(ref from_wh) = movement.from_warehouse_id {
-            let sb_id = Uuid::now_v7().to_string();
-            let q_upsert = sqlx::query(
-                r#"
-                INSERT INTO stock_balance (id, tenant_id, warehouse_id, equipment_model_id, quantity_on_hand, quantity_maintenance, min_quantity, updated_at)
-                VALUES (?, ?, ?, ?, 0, 0, 0, ?)
-                ON CONFLICT(tenant_id, warehouse_id, equipment_model_id) DO NOTHING
-                "#,
-            )
-            .bind(&sb_id)
-            .bind(&movement.tenant_id)
-            .bind(from_wh)
-            .bind(&movement.equipment_model_id)
-            .bind(&now);
-            self.execute(q_upsert).await?;
+            if effect.from_on_hand_delta != 0 || effect.from_maintenance_delta != 0 {
+                let sb_id = Uuid::now_v7().to_string();
+                let q_upsert = sqlx::query(
+                    r#"
+                    INSERT INTO stock_balance (id, tenant_id, warehouse_id, equipment_model_id, quantity_on_hand, quantity_maintenance, min_quantity, updated_at)
+                    VALUES (?, ?, ?, ?, 0, 0, 0, ?)
+                    ON CONFLICT(tenant_id, warehouse_id, equipment_model_id) DO NOTHING
+                    "#,
+                )
+                .bind(&sb_id)
+                .bind(&movement.tenant_id)
+                .bind(from_wh)
+                .bind(&movement.equipment_model_id)
+                .bind(&now);
+                self.execute(q_upsert).await?;
 
-            let (col_adj, delta) = match movement.movement_type {
-                StockMovementType::TransferOut
-                | StockMovementType::LossOut
-                | StockMovementType::DecommissionOut => ("quantity_on_hand", -movement.quantity),
-                StockMovementType::StatusChange => ("quantity_on_hand", 0),
-                StockMovementType::Adjustment => ("quantity_on_hand", -movement.quantity),
-                _ => ("quantity_on_hand", -movement.quantity),
-            };
-
-            if delta != 0 {
-                let q_update_from = format!(
-                    "UPDATE stock_balance SET {col_adj} = {col_adj} + ({delta}), updated_at = ? WHERE tenant_id = ? AND warehouse_id = ? AND equipment_model_id = ?"
-                );
-                let q_adj = sqlx::query(&q_update_from)
-                    .bind(&now)
-                    .bind(&movement.tenant_id)
-                    .bind(from_wh)
-                    .bind(&movement.equipment_model_id);
-                self.execute(q_adj).await?;
+                let q_update_from = sqlx::query(
+                    r#"
+                    UPDATE stock_balance
+                    SET quantity_on_hand = quantity_on_hand + ?,
+                        quantity_maintenance = quantity_maintenance + ?,
+                        updated_at = ?
+                    WHERE tenant_id = ? AND warehouse_id = ? AND equipment_model_id = ?
+                    "#,
+                )
+                .bind(effect.from_on_hand_delta)
+                .bind(effect.from_maintenance_delta)
+                .bind(&now)
+                .bind(&movement.tenant_id)
+                .bind(from_wh)
+                .bind(&movement.equipment_model_id);
+                self.execute(q_update_from).await?;
             }
         }
 
-        // B) Destino (adição)
+        // B) Destino
         if let Some(ref to_wh) = movement.to_warehouse_id {
-            let sb_id = Uuid::now_v7().to_string();
-            let q_upsert = sqlx::query(
-                r#"
-                INSERT INTO stock_balance (id, tenant_id, warehouse_id, equipment_model_id, quantity_on_hand, quantity_maintenance, min_quantity, updated_at)
-                VALUES (?, ?, ?, ?, 0, 0, 0, ?)
-                ON CONFLICT(tenant_id, warehouse_id, equipment_model_id) DO NOTHING
-                "#,
-            )
-            .bind(&sb_id)
-            .bind(&movement.tenant_id)
-            .bind(to_wh)
-            .bind(&movement.equipment_model_id)
-            .bind(&now);
-            self.execute(q_upsert).await?;
+            if effect.to_on_hand_delta != 0 || effect.to_maintenance_delta != 0 {
+                let sb_id = Uuid::now_v7().to_string();
+                let q_upsert = sqlx::query(
+                    r#"
+                    INSERT INTO stock_balance (id, tenant_id, warehouse_id, equipment_model_id, quantity_on_hand, quantity_maintenance, min_quantity, updated_at)
+                    VALUES (?, ?, ?, ?, 0, 0, 0, ?)
+                    ON CONFLICT(tenant_id, warehouse_id, equipment_model_id) DO NOTHING
+                    "#,
+                )
+                .bind(&sb_id)
+                .bind(&movement.tenant_id)
+                .bind(to_wh)
+                .bind(&movement.equipment_model_id)
+                .bind(&now);
+                self.execute(q_upsert).await?;
 
-            let (col_adj, delta) = match movement.movement_type {
-                StockMovementType::PurchaseIn
-                | StockMovementType::ReturnIn
-                | StockMovementType::TransferIn => ("quantity_on_hand", movement.quantity),
-                StockMovementType::StatusChange => ("quantity_on_hand", 0),
-                StockMovementType::Adjustment => ("quantity_on_hand", movement.quantity),
-                _ => ("quantity_on_hand", movement.quantity),
-            };
-
-            if delta != 0 {
-                let q_update_to = format!(
-                    "UPDATE stock_balance SET {col_adj} = {col_adj} + ({delta}), updated_at = ? WHERE tenant_id = ? AND warehouse_id = ? AND equipment_model_id = ?"
-                );
-                let q_adj = sqlx::query(&q_update_to)
-                    .bind(&now)
-                    .bind(&movement.tenant_id)
-                    .bind(to_wh)
-                    .bind(&movement.equipment_model_id);
-                self.execute(q_adj).await?;
+                let q_update_to = sqlx::query(
+                    r#"
+                    UPDATE stock_balance
+                    SET quantity_on_hand = quantity_on_hand + ?,
+                        quantity_maintenance = quantity_maintenance + ?,
+                        updated_at = ?
+                    WHERE tenant_id = ? AND warehouse_id = ? AND equipment_model_id = ?
+                    "#,
+                )
+                .bind(effect.to_on_hand_delta)
+                .bind(effect.to_maintenance_delta)
+                .bind(&now)
+                .bind(&movement.tenant_id)
+                .bind(to_wh)
+                .bind(&movement.equipment_model_id);
+                self.execute(q_update_to).await?;
             }
         }
 

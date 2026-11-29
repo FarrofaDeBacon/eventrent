@@ -309,7 +309,8 @@ CREATE TABLE stock_movement (
     CONSTRAINT chk_stock_movement_type CHECK (
         movement_type IN (
             'purchase_in', 'return_in', 'transfer_out', 'transfer_in',
-            'status_change', 'loss_out', 'decommission_out', 'adjustment'
+            'recovery_in', 'status_change', 'loss_out', 'decommission_out',
+            'adjustment', 'adjustment_in', 'adjustment_out'
         )
     )
 );
@@ -317,6 +318,24 @@ CREATE TABLE stock_movement (
 CREATE INDEX idx_stock_movement_tenant_model ON stock_movement(tenant_id, equipment_model_id, created_at);
 CREATE INDEX idx_stock_movement_unit ON stock_movement(tenant_id, equipment_unit_id);
 ```
+
+---
+
+### 6. Tabela Canônica: Tipo de Movimento x Efeito no Saldo (Função Pura `calculate_stock_balance_effect`)
+
+| Tipo de Movimento (`movement_type`) | Depósito Origem (`from`) | Depósito Destino (`to`) | Efeito em `quantity_on_hand`      | Efeito em `quantity_maintenance`                           |
+| ----------------------------------- | ------------------------ | ----------------------- | --------------------------------- | ---------------------------------------------------------- |
+| `purchase_in`                       | `None`                   | `to_warehouse_id`       | Destino: `+qty`                   | Sem efeito (`0`)                                           |
+| `return_in`                         | `None`                   | `to_warehouse_id`       | Destino: `+qty`                   | Sem efeito (`0`)                                           |
+| `recovery_in`                       | `None`                   | `to_warehouse_id`       | Destino: `+qty`                   | Sem efeito (`0`)                                           |
+| `transfer_out`                      | `from_warehouse_id`      | `to_warehouse_id`       | Origem: `-qty`<br>Destino: `+qty` | Sem efeito (`0`)                                           |
+| `transfer_in`                       | `None`                   | `to_warehouse_id`       | Destino: `+qty`                   | Sem efeito (`0`)                                           |
+| `loss_out`                          | `from_warehouse_id`      | `None`                  | Origem: `-qty`                    | Se estava em manutenção: `-qty`                            |
+| `decommission_out`                  | `from_warehouse_id`      | `None`                  | Origem: `-qty`                    | Se estava em manutenção: `-qty`                            |
+| `adjustment_in`                     | `None`                   | `to_warehouse_id`       | Destino: `+qty`                   | Sem efeito (`0`)                                           |
+| `adjustment_out`                    | `from_warehouse_id`      | `None`                  | Origem: `-qty`                    | Sem efeito (`0`)                                           |
+| `adjustment` (legado)               | `from_wh` ou `to_wh`     | `to_wh`                 | Origem: `-qty` / Destino: `+qty`  | Sem efeito (`0`)                                           |
+| `status_change`                     | `from_warehouse_id`      | `None`                  | Sem efeito (`0`)                  | Entrar em manutenção: `+qty`<br>Sair de manutenção: `-qty` |
 
 ---
 

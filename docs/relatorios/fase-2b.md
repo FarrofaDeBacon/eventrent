@@ -299,7 +299,7 @@ CREATE INDEX idx_equipment_unit_tenant_model_status
 ### 3.2. Provisionamento Idempotente de Depósito Padrão (`ensure_default_inventory`) (R2)
 
 <!-- prettier-ignore -->
-<!-- snippet: crates/core/src/services/inventory.rs:1087-1124 -->
+<!-- snippet: crates/core/src/services/inventory.rs:1087-1124@3a3689d -->
 ```rust
 pub async fn ensure_default_inventory(
     tenant_id: &str,

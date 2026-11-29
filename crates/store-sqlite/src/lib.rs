@@ -7771,6 +7771,8 @@ mod tests {
             to_warehouse_id: Some(default_wh.id.clone()),
             movement_type: StockMovementType::PurchaseIn,
             quantity: 10,
+            previous_unit_status: None,
+            new_unit_status: None,
             reason: "Entrada por NF 1234".to_string(),
             reference_id: None,
             performed_by_user_id: user_id.to_string(),
@@ -7796,6 +7798,8 @@ mod tests {
             to_warehouse_id: Some(wh2_id.clone()),
             movement_type: StockMovementType::TransferOut,
             quantity: 3,
+            previous_unit_status: None,
+            new_unit_status: None,
             reason: "Transferência para filial".to_string(),
             reference_id: None,
             performed_by_user_id: user_id.to_string(),
@@ -8040,6 +8044,8 @@ mod tests {
                     quantity: 10,
                     reason: "Compra de lote inicial de cabos".to_string(),
                     reference_id: None,
+                    previous_unit_status: None,
+                    new_unit_status: None,
                 },
             )
             .await
@@ -8058,6 +8064,8 @@ mod tests {
                     quantity: 9,
                     reason: "Baixa de 9 cabos para descarte".to_string(),
                     reference_id: None,
+                    previous_unit_status: None,
+                    new_unit_status: None,
                 },
             )
             .await
@@ -8090,6 +8098,8 @@ mod tests {
                             quantity: 1,
                             reason: "Saída Concorrente 1 do último item".to_string(),
                             reference_id: None,
+                            previous_unit_status: None,
+                            new_unit_status: None,
                         },
                     )
                     .await
@@ -8111,6 +8121,8 @@ mod tests {
                             quantity: 1,
                             reason: "Saída Concorrente 2 do último item".to_string(),
                             reference_id: None,
+                            previous_unit_status: None,
+                            new_unit_status: None,
                         },
                     )
                     .await
@@ -8738,6 +8750,8 @@ mod tests {
                     quantity: 100,
                     reason: "Compra de 100 abraçadeiras".to_string(),
                     reference_id: None,
+                    previous_unit_status: None,
+                    new_unit_status: None,
                 },
             )
             .await

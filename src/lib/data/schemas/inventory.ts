@@ -34,6 +34,9 @@ export const StockMovementTypeSchema = z.enum([
   "loss_out",
   "decommission_out",
   "adjustment",
+  "adjustment_in",
+  "adjustment_out",
+  "recovery_in",
 ]);
 export type StockMovementType = z.infer<typeof StockMovementTypeSchema>;
 
@@ -221,6 +224,8 @@ export const StockMovementSchema = z.object({
   to_warehouse_id: z.string().nullable().optional(),
   movement_type: StockMovementTypeSchema,
   quantity: z.number().int().positive(),
+  previous_unit_status: UnitStatusSchema.nullable().optional(),
+  new_unit_status: UnitStatusSchema.nullable().optional(),
   reason: z.string(),
   reference_id: z.string().nullable().optional(),
   performed_by_user_id: z.string(),
@@ -235,6 +240,8 @@ export const RecordStockMovementInputSchema = z.object({
   to_warehouse_id: z.string().nullable().optional(),
   movement_type: StockMovementTypeSchema,
   quantity: z.number().int().positive("Quantidade deve ser maior que zero"),
+  previous_unit_status: UnitStatusSchema.nullable().optional(),
+  new_unit_status: UnitStatusSchema.nullable().optional(),
   reason: z.string().min(1, "Motivo é obrigatório"),
   reference_id: z.string().nullable().optional(),
 });

@@ -82,13 +82,18 @@ impl CoreServices {
                     }
                 }
 
+                let mut wh_insert = wh.clone();
+                if wh.is_default {
+                    wh_insert.is_default = false;
+                }
+                stores.inventory().create_warehouse(&wh_insert).await?;
+
                 if wh.is_default {
                     stores
                         .inventory()
                         .set_default_warehouse(&session.tenant_id, &wh.id)
                         .await?;
                 }
-                stores.inventory().create_warehouse(&wh).await?;
 
                 let audit = build_audit_entry(
                     &session.tenant_id,
@@ -547,6 +552,8 @@ impl CoreServices {
                         to_warehouse_id: Some(warehouse_id.clone()),
                         movement_type: StockMovementType::PurchaseIn,
                         quantity: 1,
+                        previous_unit_status: None,
+                        new_unit_status: Some(UnitStatus::Available),
                         reason: format!(
                             "Entrada e tombamento de unidade patrimonial {patrimony_tag}"
                         ),
@@ -753,6 +760,8 @@ impl CoreServices {
                             to_warehouse_id: Some(new_warehouse_id.clone()),
                             movement_type: StockMovementType::TransferOut,
                             quantity: 1,
+                            previous_unit_status: Some(old_status),
+                            new_unit_status: Some(target_status),
                             reason: format!(
                                 "Transferência física da unidade {}",
                                 updated.patrimony_tag
@@ -765,10 +774,18 @@ impl CoreServices {
                     }
 
                     if status_changed {
-                        let (m_type, default_reason) = match target_status {
-                            UnitStatus::Lost => (
+                        let (m_type, default_reason, from_wh, to_wh) = match (old_status, target_status) {
+                            (UnitStatus::Lost, UnitStatus::Available) => (
+                                StockMovementType::RecoveryIn,
+                                format!("Recuperação de unidade perdida {}", updated.patrimony_tag),
+                                None,
+                                Some(new_warehouse_id.clone()),
+                            ),
+                            (_, UnitStatus::Lost) => (
                                 StockMovementType::LossOut,
                                 format!("Extravio/Perda da unidade {}", updated.patrimony_tag),
+                                Some(new_warehouse_id.clone()),
+                                None,
                             ),
                             _ => (
                                 StockMovementType::StatusChange,
@@ -776,6 +793,8 @@ impl CoreServices {
                                     "Alteração de status da unidade {} de {:?} para {:?}",
                                     updated.patrimony_tag, old_status, target_status
                                 ),
+                                Some(new_warehouse_id.clone()),
+                                None,
                             ),
                         };
 
@@ -791,10 +810,12 @@ impl CoreServices {
                             tenant_id: session.tenant_id.clone(),
                             equipment_model_id: updated.equipment_model_id.clone(),
                             equipment_unit_id: Some(updated.id.clone()),
-                            from_warehouse_id: Some(new_warehouse_id),
-                            to_warehouse_id: None,
+                            from_warehouse_id: from_wh,
+                            to_warehouse_id: to_wh,
                             movement_type: m_type,
                             quantity: 1,
+                            previous_unit_status: Some(old_status),
+                            new_unit_status: Some(target_status),
                             reason: final_reason,
                             reference_id: None,
                             performed_by_user_id: session.user_id.clone(),
@@ -892,6 +913,7 @@ impl CoreServices {
                     }
 
                     let now = Utc::now().to_rfc3339();
+                    let old_status = existing.status;
                     let mut updated = existing;
                     updated.status = UnitStatus::Decommissioned;
                     updated.active = false;
@@ -908,6 +930,8 @@ impl CoreServices {
                         to_warehouse_id: None,
                         movement_type: StockMovementType::DecommissionOut,
                         quantity: 1,
+                        previous_unit_status: Some(old_status),
+                        new_unit_status: Some(UnitStatus::Decommissioned),
                         reason: format!(
                             "Baixa patrimonial definitiva: {}",
                             inp.reason.trim()
@@ -992,6 +1016,8 @@ impl CoreServices {
                     to_warehouse_id: None,
                     movement_type: StockMovementType::LossOut,
                     quantity: 1,
+                    previous_unit_status: Some(unit.status),
+                    new_unit_status: None,
                     reason: format!(
                         "Exclusão por engano de cadastro recente (<24h) da unidade {}",
                         unit.patrimony_tag
@@ -1186,6 +1212,8 @@ impl CoreServices {
                     to_warehouse_id: inp.to_warehouse_id.clone(),
                     movement_type: inp.movement_type,
                     quantity: inp.quantity,
+                    previous_unit_status: inp.previous_unit_status,
+                    new_unit_status: inp.new_unit_status,
                     reason: inp.reason.trim().to_string(),
                     reference_id: inp.reference_id.clone(),
                     performed_by_user_id: session.user_id.clone(),

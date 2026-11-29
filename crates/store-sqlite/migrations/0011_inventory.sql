@@ -130,12 +130,17 @@ CREATE TABLE stock_movement (
         'return_in',
         'transfer_out',
         'transfer_in',
+        'recovery_in',
         'status_change',
         'loss_out',
         'decommission_out',
-        'adjustment'
+        'adjustment',
+        'adjustment_in',
+        'adjustment_out'
     )),
     quantity INTEGER NOT NULL CHECK (quantity > 0),
+    previous_unit_status TEXT,
+    new_unit_status TEXT,
     reason TEXT NOT NULL,
     reference_id TEXT,
     performed_by_user_id TEXT NOT NULL,

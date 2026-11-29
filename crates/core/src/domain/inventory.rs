@@ -109,9 +109,10 @@ impl PhysicalCondition {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum StockMovementType {
+    #[default]
     PurchaseIn,
     ReturnIn,
     TransferOut,
@@ -120,6 +121,9 @@ pub enum StockMovementType {
     LossOut,
     DecommissionOut,
     Adjustment,
+    AdjustmentIn,
+    AdjustmentOut,
+    RecoveryIn,
 }
 
 impl StockMovementType {
@@ -133,6 +137,9 @@ impl StockMovementType {
             Self::LossOut => "loss_out",
             Self::DecommissionOut => "decommission_out",
             Self::Adjustment => "adjustment",
+            Self::AdjustmentIn => "adjustment_in",
+            Self::AdjustmentOut => "adjustment_out",
+            Self::RecoveryIn => "recovery_in",
         }
     }
 
@@ -146,11 +153,114 @@ impl StockMovementType {
             "loss_out" => Ok(Self::LossOut),
             "decommission_out" => Ok(Self::DecommissionOut),
             "adjustment" => Ok(Self::Adjustment),
+            "adjustment_in" => Ok(Self::AdjustmentIn),
+            "adjustment_out" => Ok(Self::AdjustmentOut),
+            "recovery_in" => Ok(Self::RecoveryIn),
             other => Err(CoreError::Validation(format!(
                 "Tipo de movimentação de estoque inválido: '{other}'."
             ))),
         }
     }
+}
+
+/// Efeitos calculados no saldo agregado (`stock_balance`) de origem e destino.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct BalanceEffect {
+    /// Efeito no saldo físico (`quantity_on_hand`) do depósito de origem
+    pub from_on_hand_delta: i64,
+    /// Efeito no saldo em manutenção (`quantity_maintenance`) do depósito de origem
+    pub from_maintenance_delta: i64,
+    /// Efeito no saldo físico (`quantity_on_hand`) do depósito de destino
+    pub to_on_hand_delta: i64,
+    /// Efeito no saldo em manutenção (`quantity_maintenance`) do depósito de destino
+    pub to_maintenance_delta: i64,
+}
+
+/// Função pura canônica documentada no ADR-0018:
+/// Mapeia o tipo de movimento e contexto para deltas exatos de saldo físico (`quantity_on_hand`)
+/// e de manutenção (`quantity_maintenance`) tanto no depósito de origem quanto no depósito de destino.
+pub fn calculate_stock_balance_effect(
+    movement_type: StockMovementType,
+    quantity: i64,
+    has_from_wh: bool,
+    has_to_wh: bool,
+    prev_status: Option<UnitStatus>,
+    new_status: Option<UnitStatus>,
+) -> BalanceEffect {
+    let mut effect = BalanceEffect::default();
+    let qty = quantity.max(0);
+
+    match movement_type {
+        StockMovementType::PurchaseIn
+        | StockMovementType::ReturnIn
+        | StockMovementType::RecoveryIn => {
+            if has_to_wh {
+                effect.to_on_hand_delta = qty;
+            }
+        }
+        StockMovementType::TransferOut => {
+            if has_from_wh {
+                effect.from_on_hand_delta = -qty;
+            }
+            if has_to_wh {
+                effect.to_on_hand_delta = qty;
+            }
+        }
+        StockMovementType::TransferIn => {
+            if has_to_wh {
+                effect.to_on_hand_delta = qty;
+            }
+        }
+        StockMovementType::LossOut | StockMovementType::DecommissionOut => {
+            if has_from_wh {
+                effect.from_on_hand_delta = -qty;
+                if prev_status == Some(UnitStatus::Maintenance) {
+                    effect.from_maintenance_delta = -qty;
+                }
+            }
+        }
+        StockMovementType::AdjustmentIn => {
+            if has_to_wh {
+                effect.to_on_hand_delta = qty;
+            }
+        }
+        StockMovementType::AdjustmentOut => {
+            if has_from_wh {
+                effect.from_on_hand_delta = -qty;
+            }
+        }
+        StockMovementType::Adjustment => {
+            if has_from_wh && !has_to_wh {
+                effect.from_on_hand_delta = -qty;
+            } else if has_to_wh {
+                effect.to_on_hand_delta = qty;
+            }
+        }
+        StockMovementType::StatusChange => {
+            let entering_maintenance = new_status == Some(UnitStatus::Maintenance)
+                && prev_status != Some(UnitStatus::Maintenance);
+            let leaving_maintenance = prev_status == Some(UnitStatus::Maintenance)
+                && new_status != Some(UnitStatus::Maintenance);
+
+            let m_delta = if entering_maintenance {
+                qty
+            } else if leaving_maintenance {
+                -qty
+            } else {
+                0
+            };
+
+            if m_delta != 0 {
+                if has_from_wh {
+                    effect.from_maintenance_delta = m_delta;
+                } else if has_to_wh {
+                    effect.to_maintenance_delta = m_delta;
+                }
+            }
+        }
+    }
+
+    effect
 }
 
 pub fn format_patrimony_tag(number: i64) -> String {
@@ -235,6 +345,10 @@ pub struct StockMovement {
     pub to_warehouse_id: Option<String>,
     pub movement_type: StockMovementType,
     pub quantity: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_unit_status: Option<UnitStatus>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_unit_status: Option<UnitStatus>,
     pub reason: String,
     pub reference_id: Option<String>,
     pub performed_by_user_id: String,
@@ -313,7 +427,7 @@ pub struct DecommissionEquipmentUnitInput {
     pub reason: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct RecordStockMovementInput {
     pub equipment_model_id: String,
     pub equipment_unit_id: Option<String>,
@@ -321,6 +435,10 @@ pub struct RecordStockMovementInput {
     pub to_warehouse_id: Option<String>,
     pub movement_type: StockMovementType,
     pub quantity: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_unit_status: Option<UnitStatus>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_unit_status: Option<UnitStatus>,
     pub reason: String,
     pub reference_id: Option<String>,
 }
@@ -609,6 +727,28 @@ pub fn validate_stock_movement_input(
                 ));
             }
         }
+        StockMovementType::AdjustmentIn => {
+            if to_wh.is_none() {
+                return Err(CoreError::Validation(
+                    "Ajuste de entrada (AdjustmentIn) exige depósito de destino.".to_string(),
+                ));
+            }
+        }
+        StockMovementType::AdjustmentOut => {
+            if from_wh.is_none() {
+                return Err(CoreError::Validation(
+                    "Ajuste de saída (AdjustmentOut) exige depósito de origem.".to_string(),
+                ));
+            }
+        }
+        StockMovementType::RecoveryIn => {
+            if to_wh.is_none() {
+                return Err(CoreError::Validation(
+                    "Recuperação de unidade perdida (RecoveryIn) exige depósito de destino."
+                        .to_string(),
+                ));
+            }
+        }
     }
 
     Ok(())
@@ -730,5 +870,188 @@ mod tests {
             StockMovementType::TransferOut
         )
         .is_err());
+    }
+
+    #[test]
+    fn test_calculate_stock_balance_effect_all_types_and_transitions() {
+        // PurchaseIn
+        let eff = calculate_stock_balance_effect(
+            StockMovementType::PurchaseIn,
+            10,
+            false,
+            true,
+            None,
+            None,
+        );
+        assert_eq!(eff.to_on_hand_delta, 10);
+        assert_eq!(eff.from_on_hand_delta, 0);
+
+        // ReturnIn
+        let eff =
+            calculate_stock_balance_effect(StockMovementType::ReturnIn, 3, false, true, None, None);
+        assert_eq!(eff.to_on_hand_delta, 3);
+
+        // RecoveryIn (lost -> available)
+        let eff = calculate_stock_balance_effect(
+            StockMovementType::RecoveryIn,
+            1,
+            false,
+            true,
+            Some(UnitStatus::Lost),
+            Some(UnitStatus::Available),
+        );
+        assert_eq!(eff.to_on_hand_delta, 1);
+        assert_eq!(eff.to_maintenance_delta, 0);
+
+        // TransferOut atômico (origem e destino)
+        let eff = calculate_stock_balance_effect(
+            StockMovementType::TransferOut,
+            4,
+            true,
+            true,
+            None,
+            None,
+        );
+        assert_eq!(eff.from_on_hand_delta, -4);
+        assert_eq!(eff.to_on_hand_delta, 4);
+
+        // TransferIn isolado
+        let eff = calculate_stock_balance_effect(
+            StockMovementType::TransferIn,
+            2,
+            false,
+            true,
+            None,
+            None,
+        );
+        assert_eq!(eff.to_on_hand_delta, 2);
+
+        // LossOut
+        let eff = calculate_stock_balance_effect(
+            StockMovementType::LossOut,
+            1,
+            true,
+            false,
+            Some(UnitStatus::Available),
+            Some(UnitStatus::Lost),
+        );
+        assert_eq!(eff.from_on_hand_delta, -1);
+        assert_eq!(eff.from_maintenance_delta, 0);
+
+        // LossOut de item que estava em manutenção
+        let eff = calculate_stock_balance_effect(
+            StockMovementType::LossOut,
+            1,
+            true,
+            false,
+            Some(UnitStatus::Maintenance),
+            Some(UnitStatus::Lost),
+        );
+        assert_eq!(eff.from_on_hand_delta, -1);
+        assert_eq!(eff.from_maintenance_delta, -1);
+
+        // DecommissionOut
+        let eff = calculate_stock_balance_effect(
+            StockMovementType::DecommissionOut,
+            1,
+            true,
+            false,
+            Some(UnitStatus::Available),
+            Some(UnitStatus::Decommissioned),
+        );
+        assert_eq!(eff.from_on_hand_delta, -1);
+        assert_eq!(eff.from_maintenance_delta, 0);
+
+        // DecommissionOut de item em manutenção
+        let eff = calculate_stock_balance_effect(
+            StockMovementType::DecommissionOut,
+            1,
+            true,
+            false,
+            Some(UnitStatus::Maintenance),
+            Some(UnitStatus::Decommissioned),
+        );
+        assert_eq!(eff.from_on_hand_delta, -1);
+        assert_eq!(eff.from_maintenance_delta, -1);
+
+        // AdjustmentIn e AdjustmentOut
+        let eff = calculate_stock_balance_effect(
+            StockMovementType::AdjustmentIn,
+            8,
+            false,
+            true,
+            None,
+            None,
+        );
+        assert_eq!(eff.to_on_hand_delta, 8);
+        let eff = calculate_stock_balance_effect(
+            StockMovementType::AdjustmentOut,
+            5,
+            true,
+            false,
+            None,
+            None,
+        );
+        assert_eq!(eff.from_on_hand_delta, -5);
+
+        // StatusChange: entrar em manutenção
+        let eff = calculate_stock_balance_effect(
+            StockMovementType::StatusChange,
+            1,
+            true,
+            false,
+            Some(UnitStatus::Available),
+            Some(UnitStatus::Maintenance),
+        );
+        assert_eq!(eff.from_on_hand_delta, 0);
+        assert_eq!(eff.from_maintenance_delta, 1);
+
+        // StatusChange: sair de manutenção
+        let eff = calculate_stock_balance_effect(
+            StockMovementType::StatusChange,
+            1,
+            true,
+            false,
+            Some(UnitStatus::Maintenance),
+            Some(UnitStatus::Available),
+        );
+        assert_eq!(eff.from_on_hand_delta, 0);
+        assert_eq!(eff.from_maintenance_delta, -1);
+
+        // StatusChange: manutenção para avaria
+        let eff = calculate_stock_balance_effect(
+            StockMovementType::StatusChange,
+            1,
+            true,
+            false,
+            Some(UnitStatus::Maintenance),
+            Some(UnitStatus::Damaged),
+        );
+        assert_eq!(eff.from_on_hand_delta, 0);
+        assert_eq!(eff.from_maintenance_delta, -1);
+
+        // StatusChange: avaria para manutenção
+        let eff = calculate_stock_balance_effect(
+            StockMovementType::StatusChange,
+            1,
+            true,
+            false,
+            Some(UnitStatus::Damaged),
+            Some(UnitStatus::Maintenance),
+        );
+        assert_eq!(eff.from_on_hand_delta, 0);
+        assert_eq!(eff.from_maintenance_delta, 1);
+
+        // StatusChange: avaria para disponível
+        let eff = calculate_stock_balance_effect(
+            StockMovementType::StatusChange,
+            1,
+            true,
+            false,
+            Some(UnitStatus::Damaged),
+            Some(UnitStatus::Available),
+        );
+        assert_eq!(eff.from_on_hand_delta, 0);
+        assert_eq!(eff.from_maintenance_delta, 0);
     }
 }

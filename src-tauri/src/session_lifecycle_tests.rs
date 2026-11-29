@@ -1312,6 +1312,8 @@ async fn test_inventory_permissions_enforced_at_core_level_and_financial_masking
         quantity: 1,
         reason: "Perda declarada por técnico".to_string(),
         reference_id: None,
+        previous_unit_status: None,
+        new_unit_status: None,
     };
     assert!(
         matches!(
@@ -1725,6 +1727,8 @@ async fn test_inventory_audit_log_transactional_and_financial_free() {
         quantity: 5,
         reason: "Entrada avulsa para auditoria".to_string(),
         reference_id: None,
+        previous_unit_status: None,
+        new_unit_status: None,
     };
     app_state
         .services
@@ -1804,5 +1808,710 @@ async fn test_inventory_audit_log_transactional_and_financial_free() {
             "AuditLog summary não pode conter cifras monetárias: {}",
             log.summary
         );
+    }
+}
+
+#[tokio::test]
+async fn test_inventory_balance_ledger_unit_count_reconciliation_and_all_state_pairs() {
+    let (app_state, _guard, _tenant_id, owner_session, _db_path) = setup_real_app_state().await;
+
+    // 1. Criação dos depósitos de teste
+    let wh_matriz = app_state
+        .services
+        .create_warehouse(
+            &owner_session,
+            &eventrent_core::domain::inventory::CreateWarehouseInput {
+                name: "Depósito Matriz".to_string(),
+                code: "MTZ".to_string(),
+                description: None,
+                address_line1: None,
+                address_line2: None,
+                city: None,
+                state: None,
+                postal_code: None,
+                is_default: Some(true),
+            },
+        )
+        .await
+        .unwrap();
+
+    let wh_filial = app_state
+        .services
+        .create_warehouse(
+            &owner_session,
+            &eventrent_core::domain::inventory::CreateWarehouseInput {
+                name: "Depósito Filial".to_string(),
+                code: "FIL".to_string(),
+                description: None,
+                address_line1: None,
+                address_line2: None,
+                city: None,
+                state: None,
+                postal_code: None,
+                is_default: Some(false),
+            },
+        )
+        .await
+        .unwrap();
+
+    // 2. Modelo serializado
+    let cat = app_state
+        .services
+        .create_category(
+            &owner_session,
+            &eventrent_core::domain::catalog::CreateCategoryInput {
+                name: "Iluminação Profissional".to_string(),
+                parent_id: None,
+                description: None,
+                active: true,
+                sort_order: 1,
+            },
+        )
+        .await
+        .unwrap();
+
+    let serial_model = app_state
+        .services
+        .create_equipment_model(
+            &owner_session,
+            &eventrent_core::CreateEquipmentModelInput {
+                category_id: cat.id.clone(),
+                brand_id: None,
+                name: "Moving Head Spot 350W".to_string(),
+                model_code: Some("MHS-350".to_string()),
+                sku: None,
+                ean: None,
+                ncm: None,
+                description: None,
+                control_mode: eventrent_core::ControlMode::Serialized,
+                weight_kg: None,
+                length_cm: None,
+                width_cm: None,
+                height_cm: None,
+                power_watts: None,
+                voltage: None,
+                amperage: None,
+                requires_case: false,
+                units_per_case: None,
+                daily_rate_cents: Some(12000),
+                cost_price_cents: Some(400000),
+                replacement_value_cents: Some(550000),
+                active: true,
+                attribute_values: vec![],
+            },
+        )
+        .await
+        .unwrap();
+
+    // =========================================================================
+    // PARTE A: Operações de Unidades Serializadas e Ciclo Completo de Estados
+    // =========================================================================
+    // Criação de 10 unidades físicas na Matriz
+    let mut units = Vec::new();
+    for i in 1..=10 {
+        let u = app_state
+            .services
+            .create_equipment_unit(
+                &owner_session,
+                &eventrent_core::domain::inventory::CreateEquipmentUnitInput {
+                    equipment_model_id: serial_model.model.id.clone(),
+                    warehouse_id: Some(wh_matriz.id.clone()),
+                    serial_number: Some(format!("SN-MHS-{i:03}")),
+                    physical_condition: Some(
+                        eventrent_core::domain::inventory::PhysicalCondition::New,
+                    ),
+                    notes: None,
+                    acquisition_date: None,
+                    warranty_expires_at: None,
+                    acquisition_cost_cents: Some(400000),
+                    supplier_id: None,
+                    invoice_number: None,
+                    origin: None,
+                    return_by: None,
+                    usage_hours: None,
+                    location_note: None,
+                },
+            )
+            .await
+            .unwrap();
+        units.push(u);
+    }
+
+    // Transferência física de 4 unidades (índices 6..10) para a Filial
+    for u in &mut units[6..10] {
+        let updated = app_state
+            .services
+            .update_equipment_unit(
+                &owner_session,
+                &u.id,
+                &eventrent_core::domain::inventory::UpdateEquipmentUnitInput {
+                    expected_updated_at: u.updated_at.clone(),
+                    warehouse_id: Some(wh_filial.id.clone()),
+                    serial_number: None,
+                    status: None,
+                    physical_condition: None,
+                    notes: None,
+                    acquisition_date: None,
+                    warranty_expires_at: None,
+                    origin: None,
+                    return_by: None,
+                    usage_hours: None,
+                    location_note: None,
+                    acquisition_cost_cents: None,
+                    supplier_id: None,
+                    invoice_number: None,
+                    active: None,
+                    status_change_reason: None,
+                },
+            )
+            .await
+            .unwrap();
+        *u = updated;
+    }
+
+    // Matriz agora tem 6 unidades (0..6). Vamos exercitar todos os pares da máquina de estados:
+    // Unidade 0: Available -> Maintenance -> Available
+    {
+        let u = &mut units[0];
+        let upd1 = app_state
+            .services
+            .update_equipment_unit(
+                &owner_session,
+                &u.id,
+                &eventrent_core::domain::inventory::UpdateEquipmentUnitInput {
+                    expected_updated_at: u.updated_at.clone(),
+                    warehouse_id: None,
+                    serial_number: None,
+                    status: Some(eventrent_core::domain::inventory::UnitStatus::Maintenance),
+                    physical_condition: None,
+                    notes: None,
+                    acquisition_date: None,
+                    warranty_expires_at: None,
+                    origin: None,
+                    return_by: None,
+                    usage_hours: None,
+                    location_note: None,
+                    acquisition_cost_cents: None,
+                    supplier_id: None,
+                    invoice_number: None,
+                    active: None,
+                    status_change_reason: Some("Manutenção preventiva".to_string()),
+                },
+            )
+            .await
+            .unwrap();
+        *u = upd1;
+
+        let bal = app_state
+            .services
+            .get_stock_balance(&owner_session, &wh_matriz.id, &serial_model.model.id)
+            .await
+            .unwrap();
+        assert_eq!(bal.quantity_on_hand, 6);
+        assert_eq!(bal.quantity_maintenance, 1);
+
+        let upd2 = app_state
+            .services
+            .update_equipment_unit(
+                &owner_session,
+                &u.id,
+                &eventrent_core::domain::inventory::UpdateEquipmentUnitInput {
+                    expected_updated_at: u.updated_at.clone(),
+                    warehouse_id: None,
+                    serial_number: None,
+                    status: Some(eventrent_core::domain::inventory::UnitStatus::Available),
+                    physical_condition: None,
+                    notes: None,
+                    acquisition_date: None,
+                    warranty_expires_at: None,
+                    origin: None,
+                    return_by: None,
+                    usage_hours: None,
+                    location_note: None,
+                    acquisition_cost_cents: None,
+                    supplier_id: None,
+                    invoice_number: None,
+                    active: None,
+                    status_change_reason: Some("Retorno de manutenção".to_string()),
+                },
+            )
+            .await
+            .unwrap();
+        *u = upd2;
+
+        let bal = app_state
+            .services
+            .get_stock_balance(&owner_session, &wh_matriz.id, &serial_model.model.id)
+            .await
+            .unwrap();
+        assert_eq!(bal.quantity_on_hand, 6);
+        assert_eq!(bal.quantity_maintenance, 0);
+    }
+
+    // Unidade 1: Available -> Damaged -> Maintenance
+    {
+        let u = &mut units[1];
+        let upd1 = app_state
+            .services
+            .update_equipment_unit(
+                &owner_session,
+                &u.id,
+                &eventrent_core::domain::inventory::UpdateEquipmentUnitInput {
+                    expected_updated_at: u.updated_at.clone(),
+                    warehouse_id: None,
+                    serial_number: None,
+                    status: Some(eventrent_core::domain::inventory::UnitStatus::Damaged),
+                    physical_condition: None,
+                    notes: None,
+                    acquisition_date: None,
+                    warranty_expires_at: None,
+                    origin: None,
+                    return_by: None,
+                    usage_hours: None,
+                    location_note: None,
+                    acquisition_cost_cents: None,
+                    supplier_id: None,
+                    invoice_number: None,
+                    active: None,
+                    status_change_reason: Some("Avaria constatada".to_string()),
+                },
+            )
+            .await
+            .unwrap();
+        *u = upd1;
+
+        let bal = app_state
+            .services
+            .get_stock_balance(&owner_session, &wh_matriz.id, &serial_model.model.id)
+            .await
+            .unwrap();
+        assert_eq!(bal.quantity_on_hand, 6);
+        assert_eq!(bal.quantity_maintenance, 0);
+
+        let upd2 = app_state
+            .services
+            .update_equipment_unit(
+                &owner_session,
+                &u.id,
+                &eventrent_core::domain::inventory::UpdateEquipmentUnitInput {
+                    expected_updated_at: u.updated_at.clone(),
+                    warehouse_id: None,
+                    serial_number: None,
+                    status: Some(eventrent_core::domain::inventory::UnitStatus::Maintenance),
+                    physical_condition: None,
+                    notes: None,
+                    acquisition_date: None,
+                    warranty_expires_at: None,
+                    origin: None,
+                    return_by: None,
+                    usage_hours: None,
+                    location_note: None,
+                    acquisition_cost_cents: None,
+                    supplier_id: None,
+                    invoice_number: None,
+                    active: None,
+                    status_change_reason: Some("Envio de avariado para conserto".to_string()),
+                },
+            )
+            .await
+            .unwrap();
+        *u = upd2;
+
+        let bal = app_state
+            .services
+            .get_stock_balance(&owner_session, &wh_matriz.id, &serial_model.model.id)
+            .await
+            .unwrap();
+        assert_eq!(bal.quantity_on_hand, 6);
+        assert_eq!(bal.quantity_maintenance, 1);
+    }
+
+    // Unidade 2: Available -> Lost -> Available (Recuperação de unidade perdida via RecoveryIn)
+    {
+        let u = &mut units[2];
+        let upd_lost = app_state
+            .services
+            .update_equipment_unit(
+                &owner_session,
+                &u.id,
+                &eventrent_core::domain::inventory::UpdateEquipmentUnitInput {
+                    expected_updated_at: u.updated_at.clone(),
+                    warehouse_id: None,
+                    serial_number: None,
+                    status: Some(eventrent_core::domain::inventory::UnitStatus::Lost),
+                    physical_condition: None,
+                    notes: None,
+                    acquisition_date: None,
+                    warranty_expires_at: None,
+                    origin: None,
+                    return_by: None,
+                    usage_hours: None,
+                    location_note: None,
+                    acquisition_cost_cents: None,
+                    supplier_id: None,
+                    invoice_number: None,
+                    active: None,
+                    status_change_reason: Some("Extravio declarado".to_string()),
+                },
+            )
+            .await
+            .unwrap();
+        *u = upd_lost;
+
+        // Saldo on_hand cai de 6 para 5
+        let bal_lost = app_state
+            .services
+            .get_stock_balance(&owner_session, &wh_matriz.id, &serial_model.model.id)
+            .await
+            .unwrap();
+        assert_eq!(bal_lost.quantity_on_hand, 5);
+
+        // Recuperar a unidade (Lost -> Available): deve emitir RecoveryIn e reincorporar +1 ao saldo
+        let upd_recov = app_state
+            .services
+            .update_equipment_unit(
+                &owner_session,
+                &u.id,
+                &eventrent_core::domain::inventory::UpdateEquipmentUnitInput {
+                    expected_updated_at: u.updated_at.clone(),
+                    warehouse_id: None,
+                    serial_number: None,
+                    status: Some(eventrent_core::domain::inventory::UnitStatus::Available),
+                    physical_condition: None,
+                    notes: None,
+                    acquisition_date: None,
+                    warranty_expires_at: None,
+                    origin: None,
+                    return_by: None,
+                    usage_hours: None,
+                    location_note: None,
+                    acquisition_cost_cents: None,
+                    supplier_id: None,
+                    invoice_number: None,
+                    active: None,
+                    status_change_reason: Some("Unidade localizada e recuperada".to_string()),
+                },
+            )
+            .await
+            .unwrap();
+        *u = upd_recov;
+
+        let bal_recovered = app_state
+            .services
+            .get_stock_balance(&owner_session, &wh_matriz.id, &serial_model.model.id)
+            .await
+            .unwrap();
+        assert_eq!(
+            bal_recovered.quantity_on_hand, 6,
+            "Recuperação de unidade perdida deve somar +1 de volta ao quantity_on_hand"
+        );
+    }
+
+    // Unidade 3: Baixa definitiva (Decommissioned)
+    {
+        let u = &mut units[3];
+        app_state
+            .services
+            .decommission_equipment_unit(
+                &owner_session,
+                &u.id,
+                &eventrent_core::domain::inventory::DecommissionEquipmentUnitInput {
+                    expected_updated_at: u.updated_at.clone(),
+                    reason: "Equipamento obsoleto e irrecuperável".to_string(),
+                },
+            )
+            .await
+            .unwrap();
+
+        let bal_decom = app_state
+            .services
+            .get_stock_balance(&owner_session, &wh_matriz.id, &serial_model.model.id)
+            .await
+            .unwrap();
+        assert_eq!(
+            bal_decom.quantity_on_hand, 5,
+            "Baixa de unidade deve diminuir saldo para 5"
+        );
+    }
+
+    // =========================================================================
+    // Conciliação Matemática em Ambos os Depósitos (Matriz e Filial)
+    // =========================================================================
+    for wh in [&wh_matriz, &wh_filial] {
+        let bal = app_state
+            .services
+            .get_stock_balance(&owner_session, &wh.id, &serial_model.model.id)
+            .await
+            .unwrap();
+
+        // 1. Livro-Razão: busca todos os movimentos e calcula o saldo líquido
+        let movs = app_state
+            .services
+            .list_stock_movements(
+                &owner_session,
+                &eventrent_core::domain::inventory::StockMovementFilter {
+                    equipment_model_id: Some(serial_model.model.id.clone()),
+                    equipment_unit_id: None,
+                    warehouse_id: Some(wh.id.clone()),
+                    movement_type: None,
+                    limit: Some(500),
+                },
+            )
+            .await
+            .unwrap();
+
+        let mut ledger_on_hand = 0i64;
+        let mut ledger_maintenance = 0i64;
+        for m in &movs {
+            let eff = eventrent_core::domain::inventory::calculate_stock_balance_effect(
+                m.movement_type,
+                m.quantity,
+                m.from_warehouse_id.as_deref() == Some(&wh.id),
+                m.to_warehouse_id.as_deref() == Some(&wh.id),
+                m.previous_unit_status,
+                m.new_unit_status,
+            );
+            if m.from_warehouse_id.as_deref() == Some(&wh.id) {
+                ledger_on_hand += eff.from_on_hand_delta;
+                ledger_maintenance += eff.from_maintenance_delta;
+            }
+            if m.to_warehouse_id.as_deref() == Some(&wh.id) {
+                ledger_on_hand += eff.to_on_hand_delta;
+                ledger_maintenance += eff.to_maintenance_delta;
+            }
+        }
+
+        assert_eq!(
+            bal.quantity_on_hand, ledger_on_hand,
+            "Saldo quantity_on_hand deve ser idêntico à soma algébrica do livro-razão no depósito {}",
+            wh.code
+        );
+        assert_eq!(
+            bal.quantity_maintenance, ledger_maintenance,
+            "Saldo quantity_maintenance deve ser idêntico à soma algébrica do livro-razão no depósito {}",
+            wh.code
+        );
+
+        // 2. Contagem Física das Unidades no Depósito
+        let units_in_wh = app_state
+            .services
+            .list_equipment_units(
+                &owner_session,
+                &eventrent_core::domain::inventory::EquipmentUnitFilter {
+                    equipment_model_id: Some(serial_model.model.id.clone()),
+                    warehouse_id: Some(wh.id.clone()),
+                    status: None,
+                    search: None,
+                    active_only: Some(true),
+                    limit: Some(500),
+                    cursor: None,
+                },
+            )
+            .await
+            .unwrap();
+
+        let physical_on_hand = units_in_wh
+            .items
+            .iter()
+            .filter(|u| {
+                matches!(
+                    u.unit.status,
+                    eventrent_core::domain::inventory::UnitStatus::Available
+                        | eventrent_core::domain::inventory::UnitStatus::Maintenance
+                        | eventrent_core::domain::inventory::UnitStatus::Damaged
+                )
+            })
+            .count() as i64;
+
+        let physical_maintenance = units_in_wh
+            .items
+            .iter()
+            .filter(|u| u.unit.status == eventrent_core::domain::inventory::UnitStatus::Maintenance)
+            .count() as i64;
+
+        assert_eq!(
+            bal.quantity_on_hand, physical_on_hand,
+            "Saldo quantity_on_hand deve coincidir com contagem de unidades ativas físicas no depósito {}",
+            wh.code
+        );
+        assert_eq!(
+            bal.quantity_maintenance, physical_maintenance,
+            "Saldo quantity_maintenance deve coincidir com contagem de unidades em manutenção no depósito {}",
+            wh.code
+        );
+    }
+
+    // =========================================================================
+    // PARTE B: Operações Quantitativas (Bulk)
+    // =========================================================================
+    let bulk_model = app_state
+        .services
+        .create_equipment_model(
+            &owner_session,
+            &eventrent_core::CreateEquipmentModelInput {
+                category_id: cat.id.clone(),
+                brand_id: None,
+                name: "Cabo DMX XLR 5m".to_string(),
+                model_code: Some("CAB-DMX-5M".to_string()),
+                sku: None,
+                ean: None,
+                ncm: None,
+                description: None,
+                control_mode: eventrent_core::ControlMode::Quantity,
+                weight_kg: None,
+                length_cm: None,
+                width_cm: None,
+                height_cm: None,
+                power_watts: None,
+                voltage: None,
+                amperage: None,
+                requires_case: false,
+                units_per_case: None,
+                daily_rate_cents: Some(1500),
+                cost_price_cents: Some(3500),
+                replacement_value_cents: Some(5000),
+                active: true,
+                attribute_values: vec![],
+            },
+        )
+        .await
+        .unwrap();
+
+    // 1. Entrada de 100 cabos na Matriz (PurchaseIn)
+    app_state
+        .services
+        .record_stock_movement(
+            &owner_session,
+            &eventrent_core::domain::inventory::RecordStockMovementInput {
+                equipment_model_id: bulk_model.model.id.clone(),
+                equipment_unit_id: None,
+                from_warehouse_id: None,
+                to_warehouse_id: Some(wh_matriz.id.clone()),
+                movement_type: eventrent_core::domain::inventory::StockMovementType::PurchaseIn,
+                quantity: 100,
+                reason: "Compra inicial de cabos DMX".to_string(),
+                reference_id: None,
+                previous_unit_status: None,
+                new_unit_status: None,
+            },
+        )
+        .await
+        .unwrap();
+
+    // 2. Transferência de 35 cabos da Matriz para a Filial (TransferOut com from e to)
+    app_state
+        .services
+        .record_stock_movement(
+            &owner_session,
+            &eventrent_core::domain::inventory::RecordStockMovementInput {
+                equipment_model_id: bulk_model.model.id.clone(),
+                equipment_unit_id: None,
+                from_warehouse_id: Some(wh_matriz.id.clone()),
+                to_warehouse_id: Some(wh_filial.id.clone()),
+                movement_type: eventrent_core::domain::inventory::StockMovementType::TransferOut,
+                quantity: 35,
+                reason: "Transferência de lote para filial".to_string(),
+                reference_id: None,
+                previous_unit_status: None,
+                new_unit_status: None,
+            },
+        )
+        .await
+        .unwrap();
+
+    // 3. Ajuste positivo de 10 cabos na Filial (AdjustmentIn)
+    app_state
+        .services
+        .record_stock_movement(
+            &owner_session,
+            &eventrent_core::domain::inventory::RecordStockMovementInput {
+                equipment_model_id: bulk_model.model.id.clone(),
+                equipment_unit_id: None,
+                from_warehouse_id: None,
+                to_warehouse_id: Some(wh_filial.id.clone()),
+                movement_type: eventrent_core::domain::inventory::StockMovementType::AdjustmentIn,
+                quantity: 10,
+                reason: "Ajuste de contagem periódica na filial".to_string(),
+                reference_id: None,
+                previous_unit_status: None,
+                new_unit_status: None,
+            },
+        )
+        .await
+        .unwrap();
+
+    // 4. Perda de 5 cabos na Matriz (LossOut)
+    app_state
+        .services
+        .record_stock_movement(
+            &owner_session,
+            &eventrent_core::domain::inventory::RecordStockMovementInput {
+                equipment_model_id: bulk_model.model.id.clone(),
+                equipment_unit_id: None,
+                from_warehouse_id: Some(wh_matriz.id.clone()),
+                to_warehouse_id: None,
+                movement_type: eventrent_core::domain::inventory::StockMovementType::LossOut,
+                quantity: 5,
+                reason: "Cabos rompidos descartados".to_string(),
+                reference_id: None,
+                previous_unit_status: None,
+                new_unit_status: None,
+            },
+        )
+        .await
+        .unwrap();
+
+    // Conciliação Quantitativa:
+    // Matriz esperada: 100 - 35 - 5 = 60
+    let bal_bulk_matriz = app_state
+        .services
+        .get_stock_balance(&owner_session, &wh_matriz.id, &bulk_model.model.id)
+        .await
+        .unwrap();
+    assert_eq!(bal_bulk_matriz.quantity_on_hand, 60);
+
+    // Filial esperada: 35 + 10 = 45
+    let bal_bulk_filial = app_state
+        .services
+        .get_stock_balance(&owner_session, &wh_filial.id, &bulk_model.model.id)
+        .await
+        .unwrap();
+    assert_eq!(bal_bulk_filial.quantity_on_hand, 45);
+
+    // Prova matemática do razão bulk para ambos os depósitos:
+    for (wh, expected_qty) in [(&wh_matriz, 60), (&wh_filial, 45)] {
+        let movs = app_state
+            .services
+            .list_stock_movements(
+                &owner_session,
+                &eventrent_core::domain::inventory::StockMovementFilter {
+                    equipment_model_id: Some(bulk_model.model.id.clone()),
+                    equipment_unit_id: None,
+                    warehouse_id: Some(wh.id.clone()),
+                    movement_type: None,
+                    limit: Some(500),
+                },
+            )
+            .await
+            .unwrap();
+
+        let mut sum_bulk = 0i64;
+        for m in &movs {
+            let eff = eventrent_core::domain::inventory::calculate_stock_balance_effect(
+                m.movement_type,
+                m.quantity,
+                m.from_warehouse_id.as_deref() == Some(&wh.id),
+                m.to_warehouse_id.as_deref() == Some(&wh.id),
+                None,
+                None,
+            );
+            if m.from_warehouse_id.as_deref() == Some(&wh.id) {
+                sum_bulk += eff.from_on_hand_delta;
+            }
+            if m.to_warehouse_id.as_deref() == Some(&wh.id) {
+                sum_bulk += eff.to_on_hand_delta;
+            }
+        }
+        assert_eq!(sum_bulk, expected_qty);
     }
 }
