@@ -2234,6 +2234,270 @@ async fn test_inventory_balance_ledger_unit_count_reconciliation_and_all_state_p
         );
     }
 
+    // Unidade 4: Available -> Damaged -> Lost (Par damaged -> lost)
+    {
+        let u = &mut units[4];
+        let upd_dmg = app_state
+            .services
+            .update_equipment_unit(
+                &owner_session,
+                &u.id,
+                &eventrent_core::domain::inventory::UpdateEquipmentUnitInput {
+                    expected_updated_at: u.updated_at.clone(),
+                    warehouse_id: None,
+                    serial_number: None,
+                    status: Some(eventrent_core::domain::inventory::UnitStatus::Damaged),
+                    physical_condition: None,
+                    notes: None,
+                    acquisition_date: None,
+                    warranty_expires_at: None,
+                    origin: None,
+                    return_by: None,
+                    usage_hours: None,
+                    location_note: None,
+                    acquisition_cost_cents: None,
+                    supplier_id: None,
+                    invoice_number: None,
+                    active: None,
+                    status_change_reason: Some("Dano durante evento".to_string()),
+                },
+            )
+            .await
+            .unwrap();
+        *u = upd_dmg;
+
+        let bal_dmg = app_state
+            .services
+            .get_stock_balance(&owner_session, &wh_matriz.id, &serial_model.model.id)
+            .await
+            .unwrap();
+        assert_eq!(bal_dmg.quantity_on_hand, 5);
+        assert_eq!(bal_dmg.quantity_maintenance, 1);
+
+        let upd_lost = app_state
+            .services
+            .update_equipment_unit(
+                &owner_session,
+                &u.id,
+                &eventrent_core::domain::inventory::UpdateEquipmentUnitInput {
+                    expected_updated_at: u.updated_at.clone(),
+                    warehouse_id: None,
+                    serial_number: None,
+                    status: Some(eventrent_core::domain::inventory::UnitStatus::Lost),
+                    physical_condition: None,
+                    notes: None,
+                    acquisition_date: None,
+                    warranty_expires_at: None,
+                    origin: None,
+                    return_by: None,
+                    usage_hours: None,
+                    location_note: None,
+                    acquisition_cost_cents: None,
+                    supplier_id: None,
+                    invoice_number: None,
+                    active: None,
+                    status_change_reason: Some("Item avariado foi perdido em trânsito".to_string()),
+                },
+            )
+            .await
+            .unwrap();
+        *u = upd_lost;
+
+        let bal_lost = app_state
+            .services
+            .get_stock_balance(&owner_session, &wh_matriz.id, &serial_model.model.id)
+            .await
+            .unwrap();
+        assert_eq!(
+            bal_lost.quantity_on_hand, 4,
+            "damaged -> lost deve subtrair 1 de on_hand"
+        );
+        assert_eq!(
+            bal_lost.quantity_maintenance, 1,
+            "damaged -> lost não deve alterar maintenance"
+        );
+    }
+
+    // Unidade 5: Available -> Damaged -> Decommissioned (Par damaged -> decommissioned)
+    {
+        let u = &mut units[5];
+        let upd_dmg = app_state
+            .services
+            .update_equipment_unit(
+                &owner_session,
+                &u.id,
+                &eventrent_core::domain::inventory::UpdateEquipmentUnitInput {
+                    expected_updated_at: u.updated_at.clone(),
+                    warehouse_id: None,
+                    serial_number: None,
+                    status: Some(eventrent_core::domain::inventory::UnitStatus::Damaged),
+                    physical_condition: None,
+                    notes: None,
+                    acquisition_date: None,
+                    warranty_expires_at: None,
+                    origin: None,
+                    return_by: None,
+                    usage_hours: None,
+                    location_note: None,
+                    acquisition_cost_cents: None,
+                    supplier_id: None,
+                    invoice_number: None,
+                    active: None,
+                    status_change_reason: Some("Dano estrutural grave".to_string()),
+                },
+            )
+            .await
+            .unwrap();
+        *u = upd_dmg;
+
+        let decom = app_state
+            .services
+            .decommission_equipment_unit(
+                &owner_session,
+                &u.id,
+                &eventrent_core::domain::inventory::DecommissionEquipmentUnitInput {
+                    expected_updated_at: u.updated_at.clone(),
+                    reason: "Equipamento avariado sem possibilidade de conserto".to_string(),
+                },
+            )
+            .await
+            .unwrap();
+        *u = decom;
+
+        let bal_decom = app_state
+            .services
+            .get_stock_balance(&owner_session, &wh_matriz.id, &serial_model.model.id)
+            .await
+            .unwrap();
+        assert_eq!(
+            bal_decom.quantity_on_hand, 3,
+            "damaged -> decommissioned deve subtrair 1 de on_hand"
+        );
+        assert_eq!(
+            bal_decom.quantity_maintenance, 1,
+            "damaged -> decommissioned não altera maintenance"
+        );
+    }
+
+    // Unidade 1: Atualmente em Maintenance -> Lost (Par maintenance -> lost)
+    {
+        let u = &mut units[1];
+        let upd_lost = app_state
+            .services
+            .update_equipment_unit(
+                &owner_session,
+                &u.id,
+                &eventrent_core::domain::inventory::UpdateEquipmentUnitInput {
+                    expected_updated_at: u.updated_at.clone(),
+                    warehouse_id: None,
+                    serial_number: None,
+                    status: Some(eventrent_core::domain::inventory::UnitStatus::Lost),
+                    physical_condition: None,
+                    notes: None,
+                    acquisition_date: None,
+                    warranty_expires_at: None,
+                    origin: None,
+                    return_by: None,
+                    usage_hours: None,
+                    location_note: None,
+                    acquisition_cost_cents: None,
+                    supplier_id: None,
+                    invoice_number: None,
+                    active: None,
+                    status_change_reason: Some(
+                        "Extraviado durante envio para assistência técnica".to_string(),
+                    ),
+                },
+            )
+            .await
+            .unwrap();
+        *u = upd_lost;
+
+        let bal_maint_lost = app_state
+            .services
+            .get_stock_balance(&owner_session, &wh_matriz.id, &serial_model.model.id)
+            .await
+            .unwrap();
+        assert_eq!(
+            bal_maint_lost.quantity_on_hand, 2,
+            "maintenance -> lost deve decrementar quantity_on_hand"
+        );
+        assert_eq!(
+            bal_maint_lost.quantity_maintenance, 0,
+            "maintenance -> lost deve decrementar quantity_maintenance"
+        );
+    }
+
+    // Unidade 0: Atualmente em Available -> Maintenance -> Decommissioned (Par maintenance -> decommissioned)
+    {
+        let u = &mut units[0];
+        let upd_maint = app_state
+            .services
+            .update_equipment_unit(
+                &owner_session,
+                &u.id,
+                &eventrent_core::domain::inventory::UpdateEquipmentUnitInput {
+                    expected_updated_at: u.updated_at.clone(),
+                    warehouse_id: None,
+                    serial_number: None,
+                    status: Some(eventrent_core::domain::inventory::UnitStatus::Maintenance),
+                    physical_condition: None,
+                    notes: None,
+                    acquisition_date: None,
+                    warranty_expires_at: None,
+                    origin: None,
+                    return_by: None,
+                    usage_hours: None,
+                    location_note: None,
+                    acquisition_cost_cents: None,
+                    supplier_id: None,
+                    invoice_number: None,
+                    active: None,
+                    status_change_reason: Some("Envio para laudo técnico de descarte".to_string()),
+                },
+            )
+            .await
+            .unwrap();
+        *u = upd_maint;
+
+        let bal_maint = app_state
+            .services
+            .get_stock_balance(&owner_session, &wh_matriz.id, &serial_model.model.id)
+            .await
+            .unwrap();
+        assert_eq!(bal_maint.quantity_on_hand, 2);
+        assert_eq!(bal_maint.quantity_maintenance, 1);
+
+        let decom = app_state
+            .services
+            .decommission_equipment_unit(
+                &owner_session,
+                &u.id,
+                &eventrent_core::domain::inventory::DecommissionEquipmentUnitInput {
+                    expected_updated_at: u.updated_at.clone(),
+                    reason: "Laudo técnico constatou perda total por obsolescência irreversível"
+                        .to_string(),
+                },
+            )
+            .await
+            .unwrap();
+        *u = decom;
+
+        let bal_maint_decom = app_state
+            .services
+            .get_stock_balance(&owner_session, &wh_matriz.id, &serial_model.model.id)
+            .await
+            .unwrap();
+        assert_eq!(
+            bal_maint_decom.quantity_on_hand, 1,
+            "maintenance -> decommissioned deve decrementar on_hand"
+        );
+        assert_eq!(
+            bal_maint_decom.quantity_maintenance, 0,
+            "maintenance -> decommissioned deve decrementar quantity_maintenance"
+        );
+    }
+
     // =========================================================================
     // Conciliação Matemática em Ambos os Depósitos (Matriz e Filial)
     // =========================================================================

@@ -1061,7 +1061,7 @@ impl CoreServices {
                     movement_type: StockMovementType::LossOut,
                     quantity: 1,
                     previous_unit_status: Some(unit.status),
-                    new_unit_status: None,
+                    new_unit_status: Some(UnitStatus::Lost),
                     reason: format!(
                         "Exclusão por engano de cadastro recente (<24h) da unidade {}",
                         unit.patrimony_tag
@@ -1165,6 +1165,9 @@ impl CoreServices {
             input.from_warehouse_id.as_deref(),
             input.to_warehouse_id.as_deref(),
             input.movement_type,
+            input.equipment_unit_id.as_deref(),
+            input.previous_unit_status,
+            input.new_unit_status,
         )?;
 
         let session_clone = session.clone();

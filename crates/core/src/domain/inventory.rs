@@ -787,6 +787,7 @@ pub fn validate_equipment_unit_input(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn validate_stock_movement_input(
     model_id: &str,
     quantity: i64,
@@ -794,6 +795,9 @@ pub fn validate_stock_movement_input(
     from_wh: Option<&str>,
     to_wh: Option<&str>,
     m_type: StockMovementType,
+    equipment_unit_id: Option<&str>,
+    previous_unit_status: Option<UnitStatus>,
+    new_unit_status: Option<UnitStatus>,
 ) -> Result<()> {
     if model_id.trim().is_empty() {
         return Err(CoreError::Validation(
@@ -852,6 +856,18 @@ pub fn validate_stock_movement_input(
                     "Baixa por perda/extravio exige depósito de origem.".to_string(),
                 ));
             }
+            if equipment_unit_id.is_some()
+                && (previous_unit_status.is_none() || new_unit_status.is_none())
+            {
+                return Err(CoreError::Validation(
+                    "Movimentação de baixa de unidade por perda/extravio (LossOut) exige status anterior (previous_unit_status) e novo status (new_unit_status).".to_string(),
+                ));
+            }
+            if previous_unit_status.is_some() != new_unit_status.is_some() {
+                return Err(CoreError::Validation(
+                    "Para movimentações LossOut, status anterior e novo status devem ser fornecidos em conjunto.".to_string(),
+                ));
+            }
         }
         StockMovementType::DecommissionOut => {
             if from_wh.is_none() {
@@ -859,9 +875,31 @@ pub fn validate_stock_movement_input(
                     "Baixa por descarte/sucateamento exige depósito de origem.".to_string(),
                 ));
             }
+            if equipment_unit_id.is_some()
+                && (previous_unit_status.is_none() || new_unit_status.is_none())
+            {
+                return Err(CoreError::Validation(
+                    "Movimentação de baixa patrimonial de unidade (DecommissionOut) exige status anterior (previous_unit_status) e novo status (new_unit_status).".to_string(),
+                ));
+            }
+            if previous_unit_status.is_some() != new_unit_status.is_some() {
+                return Err(CoreError::Validation(
+                    "Para movimentações DecommissionOut, status anterior e novo status devem ser fornecidos em conjunto.".to_string(),
+                ));
+            }
         }
         StockMovementType::StatusChange => {
-            // Mudança de status não exige transferência entre depósitos diferentes
+            if previous_unit_status.is_none() || new_unit_status.is_none() {
+                return Err(CoreError::Validation(
+                    "Movimentação do tipo StatusChange exige o preenchimento obrigatório de status anterior (previous_unit_status) e novo status (new_unit_status).".to_string(),
+                ));
+            }
+            if previous_unit_status == new_unit_status {
+                return Err(CoreError::Validation(
+                    "Status anterior e novo status não podem ser iguais em StatusChange."
+                        .to_string(),
+                ));
+            }
         }
         StockMovementType::AdjustmentIn => {
             if to_wh.is_none() {
@@ -882,6 +920,11 @@ pub fn validate_stock_movement_input(
                 return Err(CoreError::Validation(
                     "Recuperação de unidade perdida (RecoveryIn) exige depósito de destino."
                         .to_string(),
+                ));
+            }
+            if previous_unit_status.is_none() || new_unit_status.is_none() {
+                return Err(CoreError::Validation(
+                    "Movimentação do tipo RecoveryIn exige o preenchimento obrigatório de status anterior (previous_unit_status) e novo status (new_unit_status).".to_string(),
                 ));
             }
         }
@@ -981,7 +1024,10 @@ mod tests {
             "Compra",
             None,
             Some("wh_1"),
-            StockMovementType::PurchaseIn
+            StockMovementType::PurchaseIn,
+            None,
+            None,
+            None
         )
         .is_ok());
         assert!(validate_stock_movement_input(
@@ -990,7 +1036,10 @@ mod tests {
             "Compra",
             None,
             Some("wh_1"),
-            StockMovementType::PurchaseIn
+            StockMovementType::PurchaseIn,
+            None,
+            None,
+            None
         )
         .is_err());
         assert!(validate_stock_movement_input(
@@ -999,7 +1048,10 @@ mod tests {
             "",
             None,
             Some("wh_1"),
-            StockMovementType::PurchaseIn
+            StockMovementType::PurchaseIn,
+            None,
+            None,
+            None
         )
         .is_err());
         // Transferência com mesma origem e destino deve falhar
@@ -1009,9 +1061,127 @@ mod tests {
             "Transferência",
             Some("wh_1"),
             Some("wh_1"),
-            StockMovementType::TransferOut
+            StockMovementType::TransferOut,
+            None,
+            None,
+            None
         )
         .is_err());
+
+        // StatusChange exige obrigatoriamente previous_unit_status e new_unit_status distintos
+        assert!(validate_stock_movement_input(
+            "mod_1",
+            1,
+            "Mudança status",
+            Some("wh_1"),
+            None,
+            StockMovementType::StatusChange,
+            Some("unit_1"),
+            None,
+            None
+        )
+        .is_err());
+        assert!(validate_stock_movement_input(
+            "mod_1",
+            1,
+            "Mudança status",
+            Some("wh_1"),
+            None,
+            StockMovementType::StatusChange,
+            Some("unit_1"),
+            Some(UnitStatus::Available),
+            Some(UnitStatus::Available)
+        )
+        .is_err());
+        assert!(validate_stock_movement_input(
+            "mod_1",
+            1,
+            "Mudança status",
+            Some("wh_1"),
+            None,
+            StockMovementType::StatusChange,
+            Some("unit_1"),
+            Some(UnitStatus::Available),
+            Some(UnitStatus::Maintenance)
+        )
+        .is_ok());
+
+        // RecoveryIn exige status anterior e novo status
+        assert!(validate_stock_movement_input(
+            "mod_1",
+            1,
+            "Recuperação",
+            None,
+            Some("wh_1"),
+            StockMovementType::RecoveryIn,
+            Some("unit_1"),
+            None,
+            None
+        )
+        .is_err());
+        assert!(validate_stock_movement_input(
+            "mod_1",
+            1,
+            "Recuperação",
+            None,
+            Some("wh_1"),
+            StockMovementType::RecoveryIn,
+            Some("unit_1"),
+            Some(UnitStatus::Lost),
+            Some(UnitStatus::Available)
+        )
+        .is_ok());
+
+        // LossOut e DecommissionOut com unidade exigem status anterior e novo status
+        assert!(validate_stock_movement_input(
+            "mod_1",
+            1,
+            "Perda",
+            Some("wh_1"),
+            None,
+            StockMovementType::LossOut,
+            Some("unit_1"),
+            None,
+            None
+        )
+        .is_err());
+        assert!(validate_stock_movement_input(
+            "mod_1",
+            1,
+            "Perda",
+            Some("wh_1"),
+            None,
+            StockMovementType::LossOut,
+            Some("unit_1"),
+            Some(UnitStatus::Available),
+            Some(UnitStatus::Lost)
+        )
+        .is_ok());
+
+        assert!(validate_stock_movement_input(
+            "mod_1",
+            1,
+            "Baixa definitiva",
+            Some("wh_1"),
+            None,
+            StockMovementType::DecommissionOut,
+            Some("unit_1"),
+            None,
+            None
+        )
+        .is_err());
+        assert!(validate_stock_movement_input(
+            "mod_1",
+            1,
+            "Baixa definitiva",
+            Some("wh_1"),
+            None,
+            StockMovementType::DecommissionOut,
+            Some("unit_1"),
+            Some(UnitStatus::Maintenance),
+            Some(UnitStatus::Decommissioned)
+        )
+        .is_ok());
     }
 
     #[test]
@@ -1318,6 +1488,9 @@ mod tests {
             None,
             Some("wh_1"),
             StockMovementType::PurchaseIn,
+            None,
+            None,
+            None,
         )
         .is_err());
     }
