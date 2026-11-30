@@ -1,0 +1,12 @@
+{
+  "command": "generate_qr_code_svg",
+  "is_public": false,
+  "has_return_value": true,
+  "sample_output": "<svg viewBox=\"0 0 120 120\" xmlns=\"http://www.w3.org/2000/svg\"></svg>",
+  "sample_errors": {
+    "Conflict": "Conflito de registro: Já existe um registro com os dados informados.",
+    "Forbidden": "Permissão negada: requer 'recurso:acao'",
+    "Unauthorized": "Não autenticado: Sessão ausente, inválida ou expirada.",
+    "Validation": "Erro de validação: Dados de entrada inválidos para a operação."
+  }
+}

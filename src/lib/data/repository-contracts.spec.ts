@@ -1492,6 +1492,299 @@ describe("R3 / Tarefa 0.3 — Contratos Reais Rust ↔ TypeScript e Cobertura do
         input,
       });
     });
+
+    it("preview_batch_units: pré-visualiza tags patrimoniais do lote", async () => {
+      coveredCommands.add("preview_batch_units");
+      const fix = getFixture("preview_batch_units");
+      mockedInvoke.mockResolvedValueOnce(fix.sample_output);
+      const input = { equipment_model_id: "mod_01", quantity: 5 };
+      const res = await repo.previewBatchUnits(input);
+      expect(
+        commandReturnSchemas["preview_batch_units"].safeParse(res).success,
+      ).toBe(true);
+      expect(mockedInvoke).toHaveBeenCalledWith("preview_batch_units", {
+        input,
+      });
+    });
+
+    it("create_unit_batch: tomba lote de equipamentos", async () => {
+      coveredCommands.add("create_unit_batch");
+      const fix = getFixture("create_unit_batch");
+      mockedInvoke.mockResolvedValueOnce(fix.sample_output);
+      const input = {
+        equipment_model_id: "mod_01",
+        warehouse_id: "wh_01",
+        quantity: 5,
+      };
+      const res = await repo.createUnitBatch(input);
+      expect(
+        commandReturnSchemas["create_unit_batch"].safeParse(res).success,
+      ).toBe(true);
+      expect(mockedInvoke).toHaveBeenCalledWith("create_unit_batch", {
+        input,
+      });
+    });
+
+    it("list_unit_batches: lista lotes cadastrados", async () => {
+      coveredCommands.add("list_unit_batches");
+      const fix = getFixture("list_unit_batches");
+      mockedInvoke.mockResolvedValueOnce(fix.sample_output);
+      const res = await repo.listUnitBatches();
+      expect(
+        commandReturnSchemas["list_unit_batches"].safeParse(res).success,
+      ).toBe(true);
+      expect(mockedInvoke).toHaveBeenCalledWith("list_unit_batches", {
+        filter: null,
+      });
+    });
+
+    it("get_unit_batch: obtém lote por id", async () => {
+      coveredCommands.add("get_unit_batch");
+      const fix = getFixture("get_unit_batch");
+      mockedInvoke.mockResolvedValueOnce(fix.sample_output);
+      const res = await repo.getUnitBatch("batch_01");
+      expect(
+        commandReturnSchemas["get_unit_batch"].safeParse(res).success,
+      ).toBe(true);
+      expect(mockedInvoke).toHaveBeenCalledWith("get_unit_batch", {
+        id: "batch_01",
+      });
+    });
+
+    it("create_container: cadastra novo contêiner/case", async () => {
+      coveredCommands.add("create_container");
+      const fix = getFixture("create_container");
+      mockedInvoke.mockResolvedValueOnce(fix.sample_output);
+      const input = {
+        code: "FC-001",
+        name: "Flight Case",
+        container_type: "flight_case" as const,
+        current_warehouse_id: "wh_01",
+      };
+      const res = await repo.createContainer(input);
+      expect(
+        commandReturnSchemas["create_container"].safeParse(res).success,
+      ).toBe(true);
+      expect(mockedInvoke).toHaveBeenCalledWith("create_container", {
+        input,
+      });
+    });
+
+    it("update_container: atualiza contêiner", async () => {
+      coveredCommands.add("update_container");
+      const fix = getFixture("update_container");
+      mockedInvoke.mockResolvedValueOnce(fix.sample_output);
+      const input = {
+        expected_updated_at: "2026-11-20T10:00:00Z",
+        code: "FC-001",
+        name: "Flight Case Revisado",
+        container_type: "flight_case" as const,
+        current_warehouse_id: "wh_01",
+      };
+      const res = await repo.updateContainer("cont_01", input);
+      expect(
+        commandReturnSchemas["update_container"].safeParse(res).success,
+      ).toBe(true);
+      expect(mockedInvoke).toHaveBeenCalledWith("update_container", {
+        id: "cont_01",
+        input,
+      });
+    });
+
+    it("delete_container: remove contêiner", async () => {
+      coveredCommands.add("delete_container");
+      const fix = getFixture("delete_container");
+      mockedInvoke.mockResolvedValueOnce(fix.sample_output);
+      await repo.deleteContainer("cont_01");
+      expect(mockedInvoke).toHaveBeenCalledWith("delete_container", {
+        id: "cont_01",
+      });
+    });
+
+    it("list_containers: lista contêineres", async () => {
+      coveredCommands.add("list_containers");
+      const fix = getFixture("list_containers");
+      mockedInvoke.mockResolvedValueOnce(fix.sample_output);
+      const res = await repo.listContainers();
+      expect(
+        commandReturnSchemas["list_containers"].safeParse(res).success,
+      ).toBe(true);
+      expect(mockedInvoke).toHaveBeenCalledWith("list_containers", {
+        warehouseId: null,
+      });
+    });
+
+    it("get_container: obtém contêiner por id", async () => {
+      coveredCommands.add("get_container");
+      const fix = getFixture("get_container");
+      mockedInvoke.mockResolvedValueOnce(fix.sample_output);
+      const res = await repo.getContainer("cont_01");
+      expect(commandReturnSchemas["get_container"].safeParse(res).success).toBe(
+        true,
+      );
+      expect(mockedInvoke).toHaveBeenCalledWith("get_container", {
+        id: "cont_01",
+      });
+    });
+
+    it("list_container_units: lista unidades do contêiner", async () => {
+      coveredCommands.add("list_container_units");
+      const fix = getFixture("list_container_units");
+      mockedInvoke.mockResolvedValueOnce(fix.sample_output);
+      const res = await repo.listContainerUnits("cont_01");
+      expect(
+        commandReturnSchemas["list_container_units"].safeParse(res).success,
+      ).toBe(true);
+      expect(mockedInvoke).toHaveBeenCalledWith("list_container_units", {
+        containerId: "cont_01",
+      });
+    });
+
+    it("transfer_container: transfere contêiner e unidades", async () => {
+      coveredCommands.add("transfer_container");
+      const fix = getFixture("transfer_container");
+      mockedInvoke.mockResolvedValueOnce(fix.sample_output);
+      const input = {
+        container_id: "cont_01",
+        destination_warehouse_id: "wh_02",
+      };
+      const res = await repo.transferContainer(input);
+      expect(
+        commandReturnSchemas["transfer_container"].safeParse(res).success,
+      ).toBe(true);
+      expect(mockedInvoke).toHaveBeenCalledWith("transfer_container", {
+        input,
+      });
+    });
+
+    it("assign_unit_to_container: vincula unidade ao contêiner", async () => {
+      coveredCommands.add("assign_unit_to_container");
+      const fix = getFixture("assign_unit_to_container");
+      mockedInvoke.mockResolvedValueOnce(fix.sample_output);
+      const input = { unit_id: "unit_01", container_id: "cont_01" };
+      await repo.assignUnitToContainer(input);
+      expect(mockedInvoke).toHaveBeenCalledWith("assign_unit_to_container", {
+        input,
+      });
+    });
+
+    it("create_label_template: cadastra modelo de etiqueta", async () => {
+      coveredCommands.add("create_label_template");
+      const fix = getFixture("create_label_template");
+      mockedInvoke.mockResolvedValueOnce(fix.sample_output);
+      const input = {
+        name: "Rolo 50x30",
+        media_type: "roll" as const,
+        width_mm: 50,
+        height_mm: 30,
+      };
+      const res = await repo.createLabelTemplate(input);
+      expect(
+        commandReturnSchemas["create_label_template"].safeParse(res).success,
+      ).toBe(true);
+      expect(mockedInvoke).toHaveBeenCalledWith("create_label_template", {
+        input,
+      });
+    });
+
+    it("update_label_template: atualiza modelo de etiqueta", async () => {
+      coveredCommands.add("update_label_template");
+      const fix = getFixture("update_label_template");
+      mockedInvoke.mockResolvedValueOnce(fix.sample_output);
+      const input = {
+        expected_updated_at: "2026-11-20T10:00:00Z",
+        name: "Rolo 50x30 Modificado",
+        media_type: "roll" as const,
+        width_mm: 50,
+        height_mm: 30,
+      };
+      const res = await repo.updateLabelTemplate("tpl_01", input);
+      expect(
+        commandReturnSchemas["update_label_template"].safeParse(res).success,
+      ).toBe(true);
+      expect(mockedInvoke).toHaveBeenCalledWith("update_label_template", {
+        id: "tpl_01",
+        input,
+      });
+    });
+
+    it("delete_label_template: remove modelo de etiqueta", async () => {
+      coveredCommands.add("delete_label_template");
+      const fix = getFixture("delete_label_template");
+      mockedInvoke.mockResolvedValueOnce(fix.sample_output);
+      await repo.deleteLabelTemplate("tpl_01");
+      expect(mockedInvoke).toHaveBeenCalledWith("delete_label_template", {
+        id: "tpl_01",
+      });
+    });
+
+    it("list_label_templates: lista modelos de etiqueta", async () => {
+      coveredCommands.add("list_label_templates");
+      const fix = getFixture("list_label_templates");
+      mockedInvoke.mockResolvedValueOnce(fix.sample_output);
+      const res = await repo.listLabelTemplates();
+      expect(
+        commandReturnSchemas["list_label_templates"].safeParse(res).success,
+      ).toBe(true);
+      expect(mockedInvoke).toHaveBeenCalledWith("list_label_templates");
+    });
+
+    it("get_default_label_template: obtém modelo padrão", async () => {
+      coveredCommands.add("get_default_label_template");
+      const fix = getFixture("get_default_label_template");
+      mockedInvoke.mockResolvedValueOnce(fix.sample_output);
+      const res = await repo.getDefaultLabelTemplate();
+      expect(
+        commandReturnSchemas["get_default_label_template"].safeParse(res)
+          .success,
+      ).toBe(true);
+      expect(mockedInvoke).toHaveBeenCalledWith("get_default_label_template");
+    });
+
+    it("record_label_print_log: registra log de impressão", async () => {
+      coveredCommands.add("record_label_print_log");
+      const fix = getFixture("record_label_print_log");
+      mockedInvoke.mockResolvedValueOnce(fix.sample_output);
+      const input = {
+        unit_ids: ["unit_01"],
+        total_printed: 1,
+      };
+      const res = await repo.recordLabelPrintLog(input);
+      expect(
+        commandReturnSchemas["record_label_print_log"].safeParse(res).success,
+      ).toBe(true);
+      expect(mockedInvoke).toHaveBeenCalledWith("record_label_print_log", {
+        input,
+      });
+    });
+
+    it("list_label_print_logs: lista histórico de impressões", async () => {
+      coveredCommands.add("list_label_print_logs");
+      const fix = getFixture("list_label_print_logs");
+      mockedInvoke.mockResolvedValueOnce(fix.sample_output);
+      const res = await repo.listLabelPrintLogs(10);
+      expect(
+        commandReturnSchemas["list_label_print_logs"].safeParse(res).success,
+      ).toBe(true);
+      expect(mockedInvoke).toHaveBeenCalledWith("list_label_print_logs", {
+        limit: 10,
+      });
+    });
+
+    it("generate_qr_code_svg: gera SVG de QR Code", async () => {
+      coveredCommands.add("generate_qr_code_svg");
+      const fix = getFixture("generate_qr_code_svg");
+      mockedInvoke.mockResolvedValueOnce(fix.sample_output);
+      const res = await repo.generateQrCodeSvg(
+        "eventrent://unit/t1/u1?tag=EQ000001",
+      );
+      expect(
+        commandReturnSchemas["generate_qr_code_svg"].safeParse(res).success,
+      ).toBe(true);
+      expect(mockedInvoke).toHaveBeenCalledWith("generate_qr_code_svg", {
+        payload: "eventrent://unit/t1/u1?tag=EQ000001",
+      });
+    });
   });
 
   describe("11. R3.4 — Prova de Fluxo de Recuperação com RecoveryKeyModal", () => {
@@ -1529,13 +1822,13 @@ describe("R3 / Tarefa 0.3 — Contratos Reais Rust ↔ TypeScript e Cobertura do
     });
   });
 
-  describe("12. Tarefa 0.3 — Garantia Estrutural: Cobertura Integral dos 86 Comandos IPC", () => {
-    it("FALHA se qualquer comando do registro COMMAND_REGISTRY (86 fixtures) não possuir teste de contrato de repositório", () => {
+  describe("12. Tarefa 0.3 — Garantia Estrutural: Cobertura Integral dos 106 Comandos IPC", () => {
+    it("FALHA se qualquer comando do registro COMMAND_REGISTRY (106 fixtures) não possuir teste de contrato de repositório", () => {
       const allFixtureCommands = Object.keys(fixtureModules)
         .map((p) => p.replace("./fixtures/contracts/", "").replace(".json", ""))
         .sort();
 
-      expect(allFixtureCommands.length).toBe(86);
+      expect(allFixtureCommands.length).toBe(106);
 
       const missingCommands: string[] = [];
       for (const cmd of allFixtureCommands) {
@@ -1549,7 +1842,7 @@ describe("R3 / Tarefa 0.3 — Contratos Reais Rust ↔ TypeScript e Cobertura do
         `Os seguintes comandos estão em COMMAND_REGISTRY / fixtures mas NÃO possuem teste de contrato em repositório: ${missingCommands.join(", ")}`,
       ).toEqual([]);
 
-      expect(coveredCommands.size).toBe(86);
+      expect(coveredCommands.size).toBe(106);
     });
   });
 });

@@ -1,4 +1,6 @@
 use chrono::Utc;
+use qrcode::render::svg;
+use qrcode::{EcLevel, QrCode};
 use serde::{Deserialize, Serialize};
 
 use crate::domain::inventory::PhysicalCondition;
@@ -537,6 +539,42 @@ pub struct RecordLabelPrintLogInput {
 }
 
 // ============================================================================
+// 7. Geração de QR Code Vetorial Puro (SVG - Nível M 15% ECC / ADR-0020)
+// ============================================================================
+
+/// Gera string SVG pura contendo QR Code com correção de erro nível M (Medium - 15% de recuperação).
+/// Saída 100% vetorial sem dependências externas de renderização bitmap.
+pub fn generate_qr_code_svg(payload: &str) -> Result<String> {
+    let trimmed = payload.trim();
+    if trimmed.is_empty() {
+        return Err(CoreError::Validation(
+            "Payload para QR Code não pode ser vazio.".into(),
+        ));
+    }
+    if trimmed.len() > 2048 {
+        return Err(CoreError::Validation(
+            "Payload para QR Code excede limite de 2048 caracteres.".into(),
+        ));
+    }
+
+    let code = QrCode::with_error_correction_level(trimmed.as_bytes(), EcLevel::M)
+        .map_err(|e| CoreError::Validation(format!("Falha ao gerar QR Code: {e}")))?;
+
+    let svg_str = code.render::<svg::Color>().min_dimensions(120, 120).build();
+
+    Ok(svg_str)
+}
+
+/// Constrói o payload canônico para QR Code de unidade patrimonial conforme ADR-0020.
+/// Padrão: eventrent://unit/{tenant_id}/{unit_id}?tag={patrimony_tag}
+pub fn build_canonical_qr_payload(tenant_id: &str, unit_id: &str, patrimony_tag: &str) -> String {
+    format!(
+        "eventrent://unit/{}/{unit_id}?tag={patrimony_tag}",
+        tenant_id.trim()
+    )
+}
+
+// ============================================================================
 // Testes Unitários Puros
 // ============================================================================
 
@@ -643,5 +681,24 @@ mod tests {
             TargetPrintType::Container
         );
         assert!(TargetPrintType::parse("unknown").is_err());
+    }
+
+    #[test]
+    fn test_generate_qr_code_svg_validity_and_ecc_m() {
+        let payload = "eventrent://unit/tenant-1/unit-123?tag=EQ000001";
+        let svg = generate_qr_code_svg(payload).expect("should generate valid QR code svg");
+        assert!(svg.contains("<svg"), "must contain <svg tag");
+        assert!(svg.contains("</svg>"), "must contain </svg> closing tag");
+        assert!(svg.contains("viewBox"), "must contain viewBox attribute");
+
+        // Empty payload error
+        assert!(generate_qr_code_svg("").is_err());
+        assert!(generate_qr_code_svg("   ").is_err());
+
+        // Canonical payload builder
+        let canonical = build_canonical_qr_payload("t1", "u1", "EQ000042");
+        assert_eq!(canonical, "eventrent://unit/t1/u1?tag=EQ000042");
+        let svg_canonical = generate_qr_code_svg(&canonical).unwrap();
+        assert!(svg_canonical.contains("<svg"));
     }
 }

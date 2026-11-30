@@ -14,6 +14,23 @@ import type {
   StockMovement,
   RecordStockMovementInput,
   StockMovementFilter,
+  UnitBatch,
+  UnitBatchDetails,
+  CreateUnitBatchInput,
+  UnitBatchFilter,
+  PreviewBatchUnitsInput,
+  PreviewBatchResult,
+  EquipmentContainer,
+  EquipmentContainerWithCount,
+  CreateEquipmentContainerInput,
+  UpdateEquipmentContainerInput,
+  TransferContainerInput,
+  AssignUnitToContainerInput,
+  LabelTemplate,
+  CreateLabelTemplateInput,
+  UpdateLabelTemplateInput,
+  LabelPrintLog,
+  RecordLabelPrintLogInput,
 } from "./schemas/inventory";
 
 export class MockInventoryRepository implements InventoryRepository {
@@ -449,5 +466,326 @@ export class MockInventoryRepository implements InventoryRepository {
       list = list.filter((m) => m.movement_type === filter.movement_type);
     }
     return list.map((m) => ({ ...m }));
+  }
+
+  // Unit Batches (Lotes de Tombamento)
+  public batches: UnitBatch[] = [];
+
+  async previewBatchUnits(
+    input: PreviewBatchUnitsInput,
+  ): Promise<PreviewBatchResult> {
+    const tags = Array.from({ length: input.quantity }, (_, i) => ({
+      sequence_number: i + 1,
+      patrimony_tag: `EQ${String(i + 1).padStart(6, "0")}`,
+    }));
+    return {
+      counter_key: "EQ",
+      current_seq: 0,
+      resolved_pattern: "{PREFIXO}{SEQ:6}",
+      tags,
+    };
+  }
+
+  async createUnitBatch(input: CreateUnitBatchInput): Promise<UnitBatch> {
+    const batch: UnitBatch = {
+      id: `batch_${Date.now()}`,
+      tenant_id: "tenant_default",
+      equipment_model_id: input.equipment_model_id,
+      supplier_id: input.supplier_id ?? null,
+      invoice_number: input.invoice_number ?? null,
+      acquisition_date: input.acquisition_date ?? null,
+      warranty_expires_at: input.warranty_expires_at ?? null,
+      cost_price_cents: input.cost_price_cents ?? null,
+      quantity: input.quantity,
+      prefix_applied: "EQ",
+      notes: input.notes ?? null,
+      created_at: new Date().toISOString(),
+      created_by: "usr_mock",
+    };
+    this.batches.push(batch);
+    return { ...batch };
+  }
+
+  async listUnitBatches(filter?: UnitBatchFilter): Promise<UnitBatchDetails[]> {
+    let list = this.batches;
+    if (filter?.equipment_model_id) {
+      list = list.filter(
+        (b) => b.equipment_model_id === filter.equipment_model_id,
+      );
+    }
+    return list.map((batch) => ({
+      batch: { ...batch },
+      model_name: "Modelo Mock",
+      supplier_name: null,
+      first_tag: "EQ000001",
+      last_tag: `EQ${String(batch.quantity).padStart(6, "0")}`,
+    }));
+  }
+
+  async getUnitBatch(id: string): Promise<UnitBatchDetails> {
+    const batch = this.batches.find((b) => b.id === id);
+    if (!batch) throw new Error("Lote não encontrado");
+    return {
+      batch: { ...batch },
+      model_name: "Modelo Mock",
+      supplier_name: null,
+      first_tag: "EQ000001",
+      last_tag: `EQ${String(batch.quantity).padStart(6, "0")}`,
+    };
+  }
+
+  // Equipment Containers (Contêineres e Flight Cases)
+  public containers: EquipmentContainer[] = [
+    {
+      id: "cont_mock_01",
+      tenant_id: "tenant_default",
+      code: "FC-001",
+      name: "Flight Case Padrão",
+      container_type: "flight_case",
+      capacity: 10,
+      current_warehouse_id: "wh_mock_01",
+      notes: "Mock container",
+      active: true,
+      created_at: "2026-11-20T10:00:00Z",
+      updated_at: "2026-11-20T10:00:00Z",
+      deleted_at: null,
+      created_by: "usr_mock",
+    },
+  ];
+
+  async createContainer(
+    input: CreateEquipmentContainerInput,
+  ): Promise<EquipmentContainer> {
+    const container: EquipmentContainer = {
+      id: `cont_${Date.now()}`,
+      tenant_id: "tenant_default",
+      code: input.code,
+      name: input.name,
+      container_type: input.container_type,
+      capacity: input.capacity ?? 0,
+      current_warehouse_id: input.current_warehouse_id,
+      notes: input.notes ?? null,
+      active: true,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+      deleted_at: null,
+      created_by: "usr_mock",
+    };
+    this.containers.push(container);
+    return { ...container };
+  }
+
+  async updateContainer(
+    id: string,
+    input: UpdateEquipmentContainerInput,
+  ): Promise<EquipmentContainer> {
+    const c = this.containers.find((item) => item.id === id);
+    if (!c) throw new Error("Contêiner não encontrado");
+    c.code = input.code;
+    c.name = input.name;
+    c.container_type = input.container_type;
+    c.capacity = input.capacity ?? 0;
+    c.current_warehouse_id = input.current_warehouse_id;
+    c.notes = input.notes ?? null;
+    c.updated_at = new Date().toISOString();
+    return { ...c };
+  }
+
+  async deleteContainer(id: string): Promise<void> {
+    const idx = this.containers.findIndex((c) => c.id === id);
+    if (idx !== -1) {
+      this.containers.splice(idx, 1);
+    }
+  }
+
+  async listContainers(
+    warehouseId?: string,
+  ): Promise<EquipmentContainerWithCount[]> {
+    let list = this.containers.filter((c) => c.active && !c.deleted_at);
+    if (warehouseId) {
+      list = list.filter((c) => c.current_warehouse_id === warehouseId);
+    }
+    return list.map((container) => ({
+      container: { ...container },
+      warehouse_name: "Depósito Principal",
+      units_count: this.units.filter((u) => u.container_id === container.id)
+        .length,
+    }));
+  }
+
+  async getContainer(id: string): Promise<EquipmentContainer> {
+    const c = this.containers.find((item) => item.id === id);
+    if (!c) throw new Error("Contêiner não encontrado");
+    return { ...c };
+  }
+
+  async listContainerUnits(containerId: string): Promise<EquipmentUnit[]> {
+    return this.units.filter((u) => u.container_id === containerId);
+  }
+
+  async transferContainer(
+    input: TransferContainerInput,
+  ): Promise<EquipmentContainer> {
+    const c = this.containers.find((item) => item.id === input.container_id);
+    if (!c) throw new Error("Contêiner não encontrado");
+    c.current_warehouse_id = input.destination_warehouse_id;
+    c.updated_at = new Date().toISOString();
+    for (const u of this.units) {
+      if (u.container_id === c.id) {
+        u.warehouse_id = input.destination_warehouse_id;
+      }
+    }
+    return { ...c };
+  }
+
+  async assignUnitToContainer(
+    input: AssignUnitToContainerInput,
+  ): Promise<void> {
+    const u = this.units.find((item) => item.id === input.unit_id);
+    if (!u) throw new Error("Unidade não encontrada");
+    u.container_id = input.container_id ?? null;
+  }
+
+  // Label Templates & Printing (Modelos e Impressão de Etiquetas)
+  public templates: LabelTemplate[] = [
+    {
+      id: "tpl_mock_01",
+      tenant_id: "tenant_default",
+      name: "Padrão Rolo Térmico 50x30",
+      description: "Etiqueta 50x30mm",
+      media_type: "roll",
+      width_mm: 50,
+      height_mm: 30,
+      columns: 1,
+      rows: 1,
+      horizontal_pitch_mm: null,
+      vertical_pitch_mm: null,
+      top_margin_mm: 0,
+      left_margin_mm: 0,
+      include_barcode: true,
+      barcode_type: "code128",
+      include_qr: true,
+      include_logo: true,
+      include_model_name: true,
+      include_serial_number: true,
+      custom_css: null,
+      is_default: true,
+      active: true,
+      created_at: "2026-11-20T10:00:00Z",
+      updated_at: "2026-11-20T10:00:00Z",
+      deleted_at: null,
+    },
+  ];
+
+  public printLogs: LabelPrintLog[] = [];
+
+  async createLabelTemplate(
+    input: CreateLabelTemplateInput,
+  ): Promise<LabelTemplate> {
+    const tpl: LabelTemplate = {
+      id: `tpl_${Date.now()}`,
+      tenant_id: "tenant_default",
+      name: input.name,
+      description: input.description ?? null,
+      media_type: input.media_type,
+      width_mm: input.width_mm,
+      height_mm: input.height_mm,
+      columns: input.columns ?? 1,
+      rows: input.rows ?? 1,
+      horizontal_pitch_mm: input.horizontal_pitch_mm ?? null,
+      vertical_pitch_mm: input.vertical_pitch_mm ?? null,
+      top_margin_mm: input.top_margin_mm ?? 0,
+      left_margin_mm: input.left_margin_mm ?? 0,
+      include_barcode: input.include_barcode ?? true,
+      barcode_type: input.barcode_type ?? "code128",
+      include_qr: input.include_qr ?? true,
+      include_logo: input.include_logo ?? true,
+      include_model_name: input.include_model_name ?? true,
+      include_serial_number: input.include_serial_number ?? true,
+      custom_css: input.custom_css ?? null,
+      is_default: input.is_default ?? false,
+      active: true,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+      deleted_at: null,
+    };
+    this.templates.push(tpl);
+    return { ...tpl };
+  }
+
+  async updateLabelTemplate(
+    id: string,
+    input: UpdateLabelTemplateInput,
+  ): Promise<LabelTemplate> {
+    const t = this.templates.find((item) => item.id === id);
+    if (!t) throw new Error("Modelo não encontrado");
+    t.name = input.name;
+    t.description = input.description ?? null;
+    t.media_type = input.media_type;
+    t.width_mm = input.width_mm;
+    t.height_mm = input.height_mm;
+    t.columns = input.columns ?? 1;
+    t.rows = input.rows ?? 1;
+    t.horizontal_pitch_mm = input.horizontal_pitch_mm ?? null;
+    t.vertical_pitch_mm = input.vertical_pitch_mm ?? null;
+    t.top_margin_mm = input.top_margin_mm ?? 0;
+    t.left_margin_mm = input.left_margin_mm ?? 0;
+    t.include_barcode = input.include_barcode ?? true;
+    t.barcode_type = input.barcode_type ?? "code128";
+    t.include_qr = input.include_qr ?? true;
+    t.include_logo = input.include_logo ?? true;
+    t.include_model_name = input.include_model_name ?? true;
+    t.include_serial_number = input.include_serial_number ?? true;
+    t.custom_css = input.custom_css ?? null;
+    if (input.is_default !== undefined) t.is_default = input.is_default;
+    t.updated_at = new Date().toISOString();
+    return { ...t };
+  }
+
+  async deleteLabelTemplate(id: string): Promise<void> {
+    const idx = this.templates.findIndex((t) => t.id === id);
+    if (idx !== -1) {
+      this.templates.splice(idx, 1);
+    }
+  }
+
+  async listLabelTemplates(): Promise<LabelTemplate[]> {
+    return this.templates
+      .filter((t) => t.active && !t.deleted_at)
+      .map((t) => ({ ...t }));
+  }
+
+  async getDefaultLabelTemplate(): Promise<LabelTemplate | null> {
+    const def = this.templates.find(
+      (t) => t.is_default && t.active && !t.deleted_at,
+    );
+    return def ? { ...def } : null;
+  }
+
+  async recordLabelPrintLog(
+    input: RecordLabelPrintLogInput,
+  ): Promise<LabelPrintLog> {
+    const log: LabelPrintLog = {
+      id: `log_${Date.now()}`,
+      tenant_id: "tenant_default",
+      template_id: input.template_id ?? null,
+      unit_ids_json: JSON.stringify(input.unit_ids),
+      batch_id: input.batch_id ?? null,
+      total_printed: input.total_printed,
+      printed_by: "usr_mock",
+      printed_at: new Date().toISOString(),
+    };
+    this.printLogs.push(log);
+    return { ...log };
+  }
+
+  async listLabelPrintLogs(limit?: number): Promise<LabelPrintLog[]> {
+    let list = this.printLogs;
+    if (limit) list = list.slice(0, limit);
+    return list.map((l) => ({ ...l }));
+  }
+
+  async generateQrCodeSvg(payload: string): Promise<string> {
+    return `<svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg" data-payload="${payload}"></svg>`;
   }
 }

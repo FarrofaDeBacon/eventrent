@@ -358,6 +358,87 @@ pub const COMMAND_REGISTRY: &[CommandDefinition] = &[
         name: "decommission_equipment_unit",
         is_public: false,
     },
+    // Fase 2E - Etiquetas, Lotes e Contêineres
+    CommandDefinition {
+        name: "preview_batch_units",
+        is_public: false,
+    },
+    CommandDefinition {
+        name: "create_unit_batch",
+        is_public: false,
+    },
+    CommandDefinition {
+        name: "list_unit_batches",
+        is_public: false,
+    },
+    CommandDefinition {
+        name: "get_unit_batch",
+        is_public: false,
+    },
+    CommandDefinition {
+        name: "create_container",
+        is_public: false,
+    },
+    CommandDefinition {
+        name: "update_container",
+        is_public: false,
+    },
+    CommandDefinition {
+        name: "delete_container",
+        is_public: false,
+    },
+    CommandDefinition {
+        name: "list_containers",
+        is_public: false,
+    },
+    CommandDefinition {
+        name: "get_container",
+        is_public: false,
+    },
+    CommandDefinition {
+        name: "list_container_units",
+        is_public: false,
+    },
+    CommandDefinition {
+        name: "transfer_container",
+        is_public: false,
+    },
+    CommandDefinition {
+        name: "assign_unit_to_container",
+        is_public: false,
+    },
+    CommandDefinition {
+        name: "create_label_template",
+        is_public: false,
+    },
+    CommandDefinition {
+        name: "update_label_template",
+        is_public: false,
+    },
+    CommandDefinition {
+        name: "delete_label_template",
+        is_public: false,
+    },
+    CommandDefinition {
+        name: "list_label_templates",
+        is_public: false,
+    },
+    CommandDefinition {
+        name: "get_default_label_template",
+        is_public: false,
+    },
+    CommandDefinition {
+        name: "record_label_print_log",
+        is_public: false,
+    },
+    CommandDefinition {
+        name: "list_label_print_logs",
+        is_public: false,
+    },
+    CommandDefinition {
+        name: "generate_qr_code_svg",
+        is_public: false,
+    },
 ];
 
 /// Guarda central de autenticação para comandos protegidos do Tauri.

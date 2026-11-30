@@ -15,6 +15,23 @@ import type {
   StockMovement,
   RecordStockMovementInput,
   StockMovementFilter,
+  UnitBatch,
+  UnitBatchDetails,
+  CreateUnitBatchInput,
+  UnitBatchFilter,
+  PreviewBatchUnitsInput,
+  PreviewBatchResult,
+  EquipmentContainer,
+  EquipmentContainerWithCount,
+  CreateEquipmentContainerInput,
+  UpdateEquipmentContainerInput,
+  TransferContainerInput,
+  AssignUnitToContainerInput,
+  LabelTemplate,
+  CreateLabelTemplateInput,
+  UpdateLabelTemplateInput,
+  LabelPrintLog,
+  RecordLabelPrintLogInput,
 } from "./schemas/inventory";
 
 export class TauriInventoryRepository implements InventoryRepository {
@@ -115,5 +132,114 @@ export class TauriInventoryRepository implements InventoryRepository {
     return invoke<StockMovement[]>("list_stock_movements", {
       filter: filter ?? null,
     });
+  }
+
+  // Unit Batches (Lotes de Tombamento)
+  async previewBatchUnits(
+    input: PreviewBatchUnitsInput,
+  ): Promise<PreviewBatchResult> {
+    return invoke<PreviewBatchResult>("preview_batch_units", { input });
+  }
+
+  async createUnitBatch(input: CreateUnitBatchInput): Promise<UnitBatch> {
+    return invoke<UnitBatch>("create_unit_batch", { input });
+  }
+
+  async listUnitBatches(filter?: UnitBatchFilter): Promise<UnitBatchDetails[]> {
+    return invoke<UnitBatchDetails[]>("list_unit_batches", {
+      filter: filter ?? null,
+    });
+  }
+
+  async getUnitBatch(id: string): Promise<UnitBatchDetails> {
+    return invoke<UnitBatchDetails>("get_unit_batch", { id });
+  }
+
+  // Equipment Containers (Contêineres e Flight Cases)
+  async createContainer(
+    input: CreateEquipmentContainerInput,
+  ): Promise<EquipmentContainer> {
+    return invoke<EquipmentContainer>("create_container", { input });
+  }
+
+  async updateContainer(
+    id: string,
+    input: UpdateEquipmentContainerInput,
+  ): Promise<EquipmentContainer> {
+    return invoke<EquipmentContainer>("update_container", { id, input });
+  }
+
+  async deleteContainer(id: string): Promise<void> {
+    return invoke<void>("delete_container", { id });
+  }
+
+  async listContainers(
+    warehouseId?: string,
+  ): Promise<EquipmentContainerWithCount[]> {
+    return invoke<EquipmentContainerWithCount[]>("list_containers", {
+      warehouseId: warehouseId ?? null,
+    });
+  }
+
+  async getContainer(id: string): Promise<EquipmentContainer> {
+    return invoke<EquipmentContainer>("get_container", { id });
+  }
+
+  async listContainerUnits(containerId: string): Promise<EquipmentUnit[]> {
+    return invoke<EquipmentUnit[]>("list_container_units", { containerId });
+  }
+
+  async transferContainer(
+    input: TransferContainerInput,
+  ): Promise<EquipmentContainer> {
+    return invoke<EquipmentContainer>("transfer_container", { input });
+  }
+
+  async assignUnitToContainer(
+    input: AssignUnitToContainerInput,
+  ): Promise<void> {
+    return invoke<void>("assign_unit_to_container", { input });
+  }
+
+  // Label Templates & Printing (Modelos e Impressão de Etiquetas)
+  async createLabelTemplate(
+    input: CreateLabelTemplateInput,
+  ): Promise<LabelTemplate> {
+    return invoke<LabelTemplate>("create_label_template", { input });
+  }
+
+  async updateLabelTemplate(
+    id: string,
+    input: UpdateLabelTemplateInput,
+  ): Promise<LabelTemplate> {
+    return invoke<LabelTemplate>("update_label_template", { id, input });
+  }
+
+  async deleteLabelTemplate(id: string): Promise<void> {
+    return invoke<void>("delete_label_template", { id });
+  }
+
+  async listLabelTemplates(): Promise<LabelTemplate[]> {
+    return invoke<LabelTemplate[]>("list_label_templates");
+  }
+
+  async getDefaultLabelTemplate(): Promise<LabelTemplate | null> {
+    return invoke<LabelTemplate | null>("get_default_label_template");
+  }
+
+  async recordLabelPrintLog(
+    input: RecordLabelPrintLogInput,
+  ): Promise<LabelPrintLog> {
+    return invoke<LabelPrintLog>("record_label_print_log", { input });
+  }
+
+  async listLabelPrintLogs(limit?: number): Promise<LabelPrintLog[]> {
+    return invoke<LabelPrintLog[]>("list_label_print_logs", {
+      limit: limit ?? null,
+    });
+  }
+
+  async generateQrCodeSvg(payload: string): Promise<string> {
+    return invoke<string>("generate_qr_code_svg", { payload });
   }
 }

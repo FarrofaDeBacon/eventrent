@@ -113,6 +113,8 @@ export const EquipmentUnitSchema = z.object({
   return_by: z.string().nullable().optional(),
   usage_hours: z.number().int().nonnegative(),
   location_note: z.string().nullable().optional(),
+  batch_id: z.string().nullable().optional(),
+  container_id: z.string().nullable().optional(),
   active: z.boolean(),
   created_at: z.string(),
   updated_at: z.string(),
@@ -253,3 +255,277 @@ export const StockMovementFilterSchema = z.object({
   limit: z.number().int().positive().optional(),
 });
 export type StockMovementFilter = z.infer<typeof StockMovementFilterSchema>;
+
+// ==========================================
+// 4. LOTES DE TOMBAMENTO (Unit Batches)
+// ==========================================
+
+export const UnitBatchSchema = z.object({
+  id: z.string(),
+  tenant_id: z.string(),
+  equipment_model_id: z.string(),
+  supplier_id: z.string().nullable().optional(),
+  invoice_number: z.string().nullable().optional(),
+  acquisition_date: z.string().nullable().optional(),
+  warranty_expires_at: z.string().nullable().optional(),
+  cost_price_cents: z.number().int().nonnegative().nullable().optional(),
+  quantity: z.number().int().positive(),
+  prefix_applied: z.string().nullable().optional(),
+  notes: z.string().nullable().optional(),
+  created_at: z.string(),
+  created_by: z.string().nullable().optional(),
+});
+export type UnitBatch = z.infer<typeof UnitBatchSchema>;
+
+export const UnitBatchDetailsSchema = z.object({
+  batch: UnitBatchSchema,
+  model_name: z.string(),
+  supplier_name: z.string().nullable().optional(),
+  first_tag: z.string().nullable().optional(),
+  last_tag: z.string().nullable().optional(),
+});
+export type UnitBatchDetails = z.infer<typeof UnitBatchDetailsSchema>;
+
+export const CreateUnitBatchInputSchema = z.object({
+  equipment_model_id: z.string().min(1, "Modelo é obrigatório"),
+  warehouse_id: z.string().min(1, "Depósito é obrigatório"),
+  quantity: z
+    .number()
+    .int()
+    .min(1)
+    .max(500, "Limite máximo de 500 unidades por lote"),
+  supplier_id: z.string().nullable().optional(),
+  invoice_number: z.string().nullable().optional(),
+  acquisition_date: z.string().nullable().optional(),
+  warranty_expires_at: z.string().nullable().optional(),
+  cost_price_cents: z.number().int().nonnegative().nullable().optional(),
+  custom_label_pattern: z.string().nullable().optional(),
+  serial_numbers: z.array(z.string()).optional(),
+  notes: z.string().nullable().optional(),
+});
+export type CreateUnitBatchInput = z.infer<typeof CreateUnitBatchInputSchema>;
+
+export const UnitBatchFilterSchema = z.object({
+  equipment_model_id: z.string().optional(),
+  supplier_id: z.string().optional(),
+  query: z.string().optional(),
+  limit: z.number().int().positive().optional(),
+  offset: z.number().int().nonnegative().optional(),
+});
+export type UnitBatchFilter = z.infer<typeof UnitBatchFilterSchema>;
+
+export const PreviewBatchUnitsInputSchema = z.object({
+  equipment_model_id: z.string().min(1),
+  quantity: z.number().int().positive(),
+  custom_label_pattern: z.string().nullable().optional(),
+});
+export type PreviewBatchUnitsInput = z.infer<
+  typeof PreviewBatchUnitsInputSchema
+>;
+
+export const BatchPreviewItemSchema = z.object({
+  sequence_number: z.number().int(),
+  patrimony_tag: z.string(),
+});
+export type BatchPreviewItem = z.infer<typeof BatchPreviewItemSchema>;
+
+export const PreviewBatchResultSchema = z.object({
+  counter_key: z.string(),
+  current_seq: z.number().int(),
+  resolved_pattern: z.string(),
+  tags: z.array(BatchPreviewItemSchema),
+});
+export type PreviewBatchResult = z.infer<typeof PreviewBatchResultSchema>;
+
+// ==========================================
+// 5. CONTÊINERES / FLIGHT CASES (Equipment Containers)
+// ==========================================
+
+export const ContainerTypeSchema = z.enum([
+  "flight_case",
+  "rack",
+  "bag",
+  "pallet",
+  "custom",
+]);
+export type ContainerType = z.infer<typeof ContainerTypeSchema>;
+
+export const EquipmentContainerSchema = z.object({
+  id: z.string(),
+  tenant_id: z.string(),
+  code: z.string(),
+  name: z.string(),
+  container_type: ContainerTypeSchema,
+  capacity: z.number().int().nonnegative(),
+  current_warehouse_id: z.string(),
+  notes: z.string().nullable().optional(),
+  active: z.boolean(),
+  created_at: z.string(),
+  updated_at: z.string(),
+  deleted_at: z.string().nullable().optional(),
+  created_by: z.string().nullable().optional(),
+});
+export type EquipmentContainer = z.infer<typeof EquipmentContainerSchema>;
+
+export const EquipmentContainerWithCountSchema = z.object({
+  container: EquipmentContainerSchema,
+  warehouse_name: z.string(),
+  units_count: z.number().int().nonnegative(),
+});
+export type EquipmentContainerWithCount = z.infer<
+  typeof EquipmentContainerWithCountSchema
+>;
+
+export const CreateEquipmentContainerInputSchema = z.object({
+  code: z.string().min(1, "Código do contêiner é obrigatório"),
+  name: z.string().min(1, "Nome do contêiner é obrigatório"),
+  container_type: ContainerTypeSchema,
+  capacity: z.number().int().nonnegative().optional(),
+  current_warehouse_id: z.string().min(1, "Depósito é obrigatório"),
+  notes: z.string().nullable().optional(),
+});
+export type CreateEquipmentContainerInput = z.infer<
+  typeof CreateEquipmentContainerInputSchema
+>;
+
+export const UpdateEquipmentContainerInputSchema = z.object({
+  expected_updated_at: z.string(),
+  code: z.string().min(1),
+  name: z.string().min(1),
+  container_type: ContainerTypeSchema,
+  capacity: z.number().int().nonnegative().optional(),
+  current_warehouse_id: z.string().min(1),
+  notes: z.string().nullable().optional(),
+});
+export type UpdateEquipmentContainerInput = z.infer<
+  typeof UpdateEquipmentContainerInputSchema
+>;
+
+export const TransferContainerInputSchema = z.object({
+  container_id: z.string().min(1),
+  destination_warehouse_id: z.string().min(1),
+  reason: z.string().nullable().optional(),
+});
+export type TransferContainerInput = z.infer<
+  typeof TransferContainerInputSchema
+>;
+
+export const AssignUnitToContainerInputSchema = z.object({
+  unit_id: z.string().min(1),
+  container_id: z.string().nullable().optional(),
+});
+export type AssignUnitToContainerInput = z.infer<
+  typeof AssignUnitToContainerInputSchema
+>;
+
+// ==========================================
+// 6. MODELOS DE ETIQUETA E IMPRESSÃO (Labels & QR Code)
+// ==========================================
+
+export const MediaTypeSchema = z.enum(["roll", "sheet_a4"]);
+export type MediaType = z.infer<typeof MediaTypeSchema>;
+
+export const BarcodeTypeSchema = z.enum(["code128", "none"]);
+export type BarcodeType = z.infer<typeof BarcodeTypeSchema>;
+
+export const LabelTemplateSchema = z.object({
+  id: z.string(),
+  tenant_id: z.string(),
+  name: z.string(),
+  description: z.string().nullable().optional(),
+  media_type: MediaTypeSchema,
+  width_mm: z.number().positive(),
+  height_mm: z.number().positive(),
+  columns: z.number().int().positive(),
+  rows: z.number().int().positive(),
+  horizontal_pitch_mm: z.number().nullable().optional(),
+  vertical_pitch_mm: z.number().nullable().optional(),
+  top_margin_mm: z.number().nonnegative(),
+  left_margin_mm: z.number().nonnegative(),
+  include_barcode: z.boolean(),
+  barcode_type: BarcodeTypeSchema,
+  include_qr: z.boolean(),
+  include_logo: z.boolean(),
+  include_model_name: z.boolean(),
+  include_serial_number: z.boolean(),
+  custom_css: z.string().nullable().optional(),
+  is_default: z.boolean(),
+  active: z.boolean(),
+  created_at: z.string(),
+  updated_at: z.string(),
+  deleted_at: z.string().nullable().optional(),
+});
+export type LabelTemplate = z.infer<typeof LabelTemplateSchema>;
+
+export const CreateLabelTemplateInputSchema = z.object({
+  name: z.string().min(1, "Nome do modelo é obrigatório"),
+  description: z.string().nullable().optional(),
+  media_type: MediaTypeSchema,
+  width_mm: z.number().positive("Largura deve ser positiva"),
+  height_mm: z.number().positive("Altura deve ser positiva"),
+  columns: z.number().int().positive().optional(),
+  rows: z.number().int().positive().optional(),
+  horizontal_pitch_mm: z.number().optional(),
+  vertical_pitch_mm: z.number().optional(),
+  top_margin_mm: z.number().nonnegative().optional(),
+  left_margin_mm: z.number().nonnegative().optional(),
+  include_barcode: z.boolean().optional(),
+  barcode_type: BarcodeTypeSchema.optional(),
+  include_qr: z.boolean().optional(),
+  include_logo: z.boolean().optional(),
+  include_model_name: z.boolean().optional(),
+  include_serial_number: z.boolean().optional(),
+  custom_css: z.string().nullable().optional(),
+  is_default: z.boolean().optional(),
+});
+export type CreateLabelTemplateInput = z.infer<
+  typeof CreateLabelTemplateInputSchema
+>;
+
+export const UpdateLabelTemplateInputSchema = z.object({
+  expected_updated_at: z.string(),
+  name: z.string().min(1),
+  description: z.string().nullable().optional(),
+  media_type: MediaTypeSchema,
+  width_mm: z.number().positive(),
+  height_mm: z.number().positive(),
+  columns: z.number().int().positive().optional(),
+  rows: z.number().int().positive().optional(),
+  horizontal_pitch_mm: z.number().optional(),
+  vertical_pitch_mm: z.number().optional(),
+  top_margin_mm: z.number().nonnegative().optional(),
+  left_margin_mm: z.number().nonnegative().optional(),
+  include_barcode: z.boolean().optional(),
+  barcode_type: BarcodeTypeSchema.optional(),
+  include_qr: z.boolean().optional(),
+  include_logo: z.boolean().optional(),
+  include_model_name: z.boolean().optional(),
+  include_serial_number: z.boolean().optional(),
+  custom_css: z.string().nullable().optional(),
+  is_default: z.boolean().optional(),
+});
+export type UpdateLabelTemplateInput = z.infer<
+  typeof UpdateLabelTemplateInputSchema
+>;
+
+export const LabelPrintLogSchema = z.object({
+  id: z.string(),
+  tenant_id: z.string(),
+  template_id: z.string().nullable().optional(),
+  unit_ids_json: z.string(),
+  batch_id: z.string().nullable().optional(),
+  total_printed: z.number().int().nonnegative(),
+  printed_by: z.string(),
+  printed_at: z.string(),
+});
+export type LabelPrintLog = z.infer<typeof LabelPrintLogSchema>;
+
+export const RecordLabelPrintLogInputSchema = z.object({
+  template_id: z.string().nullable().optional(),
+  unit_ids: z.array(z.string()),
+  batch_id: z.string().nullable().optional(),
+  total_printed: z.number().int().positive(),
+});
+export type RecordLabelPrintLogInput = z.infer<
+  typeof RecordLabelPrintLogInputSchema
+>;

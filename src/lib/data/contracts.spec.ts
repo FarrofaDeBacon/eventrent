@@ -39,9 +39,9 @@ describe("Contratos IPC entre Rust e TypeScript (Fixtures e Repositórios)", () 
     validRecoveryKey = setup.recovery_key;
   });
 
-  it("deve existir o diretório de fixtures e conter todas as 86 fixtures de comandos", () => {
+  it("deve existir o diretório de fixtures e conter todas as 106 fixtures de comandos", () => {
     const fixtureKeys = Object.keys(fixtureModules);
-    expect(fixtureKeys.length).toBe(86);
+    expect(fixtureKeys.length).toBe(106);
   });
 
   it("cada fixture deve conter a estrutura canônica completa e sem campos vazios", () => {
@@ -255,6 +255,27 @@ describe("Contratos IPC entre Rust e TypeScript (Fixtures e Repositórios)", () 
       "list_stock_balances",
       "record_stock_movement",
       "list_stock_movements",
+      // Fase 2E - Lotes, Contêineres e Etiquetas (ADR-0019 / ADR-0020)
+      "preview_batch_units",
+      "create_unit_batch",
+      "list_unit_batches",
+      "get_unit_batch",
+      "create_container",
+      "update_container",
+      "delete_container",
+      "list_containers",
+      "get_container",
+      "list_container_units",
+      "transfer_container",
+      "assign_unit_to_container",
+      "create_label_template",
+      "update_label_template",
+      "delete_label_template",
+      "list_label_templates",
+      "get_default_label_template",
+      "record_label_print_log",
+      "list_label_print_logs",
+      "generate_qr_code_svg",
     ];
 
     const fixtureKeys = Object.keys(fixtureModules);

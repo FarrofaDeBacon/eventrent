@@ -1,0 +1,21 @@
+{
+  "command": "list_label_print_logs",
+  "is_public": false,
+  "has_return_value": true,
+  "sample_output": [
+    {
+      "batch_id": null,
+      "id": "018f0000-0000-7000-8000-000000000093",
+      "printed_at": "2026-11-20T10:00:00Z",
+      "printed_by": "018f0000-0000-7000-8000-000000000002",
+      "template_id": "018f0000-0000-7000-8000-000000000092",
+      "tenant_id": "018f0000-0000-7000-8000-000000000001",
+      "total_printed": 1,
+      "unit_ids_json": "[\"018f0000-0000-7000-8000-000000000081\"]"
+    }
+  ],
+  "sample_errors": {
+    "Forbidden": "Permissão negada: requer 'recurso:acao'",
+    "Unauthorized": "Não autenticado: Sessão ausente, inválida ou expirada."
+  }
+}

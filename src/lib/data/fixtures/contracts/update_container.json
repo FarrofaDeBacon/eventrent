@@ -1,0 +1,27 @@
+{
+  "command": "update_container",
+  "is_public": false,
+  "has_return_value": true,
+  "sample_output": {
+    "active": true,
+    "capacity": 8,
+    "code": "FC-001",
+    "container_type": "flight_case",
+    "created_at": "2026-11-20T10:00:00Z",
+    "created_by": "018f0000-0000-7000-8000-000000000002",
+    "current_warehouse_id": "018f0000-0000-7000-8000-000000000080",
+    "deleted_at": null,
+    "id": "018f0000-0000-7000-8000-000000000091",
+    "name": "Flight Case Microfones Sem Fio",
+    "notes": "Case de alumínio reforçado com espuma interna",
+    "tenant_id": "018f0000-0000-7000-8000-000000000001",
+    "updated_at": "2026-11-20T10:00:00Z"
+  },
+  "sample_errors": {
+    "Conflict": "Conflito de registro: Já existe um registro com os dados informados.",
+    "Forbidden": "Permissão negada: requer 'recurso:acao'",
+    "NotFound": "Registro não encontrado: O identificador solicitado não existe.",
+    "Unauthorized": "Não autenticado: Sessão ausente, inválida ou expirada.",
+    "Validation": "Erro de validação: Dados de entrada inválidos para a operação."
+  }
+}

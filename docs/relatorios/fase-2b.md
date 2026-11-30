@@ -565,7 +565,7 @@ pub async fn ensure_default_inventory(
 - **Teste**: `test_inventory_block_control_mode_alteration_when_units_or_movements_exist` -> **PASS**.
 
 <!-- prettier-ignore -->
-<!-- snippet: crates/core/src/services/catalog.rs:1339-1374 -->
+<!-- snippet: crates/core/src/services/catalog.rs:1339-1374@3a3689d -->
 ```rust
                     if existing.control_mode != input.control_mode {
                         let units = stores
@@ -732,7 +732,7 @@ Em atendimento ao veredito de revisão formal do PR #14 (FASE 2B-rev4), foram im
 - **Trecho do Store (Aplicação do Efeito de Saldo no SQLite)**:
 
 <!-- prettier-ignore -->
-<!-- snippet: crates/store-sqlite/src/inventory.rs:726-809 -->
+<!-- snippet: crates/store-sqlite/src/inventory.rs:726-809@5b7cd25 -->
 ```rust
         // 2. Calcula efeitos matemáticos no saldo através da função pura canônica do ADR-0018
         let effect = calculate_stock_balance_effect(

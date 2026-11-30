@@ -602,6 +602,123 @@ pub fn build_fixture_for_command(cmd_name: &str) -> Option<ContractFixture> {
             json!([sample_stock_movement_json()]),
             standard_errors_for(false, false, false),
         ),
+        // Fase 2E - Lotes, Contêineres e Etiquetas
+        "preview_batch_units" => (
+            true,
+            json!({
+                "counter_key": "ILU-2026",
+                "current_seq": 0,
+                "resolved_pattern": "{CAT}-{ANO}-{SEQ:4}",
+                "tags": [
+                    {
+                        "sequence_number": 1,
+                        "patrimony_tag": "ILU-2026-0001"
+                    }
+                ]
+            }),
+            standard_errors_for(false, true, false),
+        ),
+        "create_unit_batch" => (
+            true,
+            sample_unit_batch_json(),
+            standard_errors_for(false, false, true),
+        ),
+        "list_unit_batches" => (
+            true,
+            json!([sample_unit_batch_details_json()]),
+            standard_errors_for(false, false, false),
+        ),
+        "get_unit_batch" => (
+            true,
+            sample_unit_batch_details_json(),
+            standard_errors_for(false, true, false),
+        ),
+        "create_container" => (
+            true,
+            sample_container_json(),
+            standard_errors_for(false, false, true),
+        ),
+        "update_container" => (
+            true,
+            sample_container_json(),
+            standard_errors_for(false, true, true),
+        ),
+        "delete_container" => (
+            false,
+            serde_json::Value::Null,
+            standard_errors_for(false, true, true),
+        ),
+        "list_containers" => (
+            true,
+            json!([
+                {
+                    "container": sample_container_json(),
+                    "warehouse_name": "Galpão Principal",
+                    "units_count": 0
+                }
+            ]),
+            standard_errors_for(false, false, false),
+        ),
+        "get_container" => (
+            true,
+            sample_container_json(),
+            standard_errors_for(false, true, false),
+        ),
+        "list_container_units" => (
+            true,
+            json!([sample_equipment_unit_json()]),
+            standard_errors_for(false, true, false),
+        ),
+        "transfer_container" => (
+            true,
+            sample_container_json(),
+            standard_errors_for(false, true, true),
+        ),
+        "assign_unit_to_container" => (
+            false,
+            serde_json::Value::Null,
+            standard_errors_for(false, true, true),
+        ),
+        "create_label_template" => (
+            true,
+            sample_label_template_json(),
+            standard_errors_for(false, false, true),
+        ),
+        "update_label_template" => (
+            true,
+            sample_label_template_json(),
+            standard_errors_for(false, true, true),
+        ),
+        "delete_label_template" => (
+            false,
+            serde_json::Value::Null,
+            standard_errors_for(false, true, true),
+        ),
+        "list_label_templates" => (
+            true,
+            json!([sample_label_template_json()]),
+            standard_errors_for(false, false, false),
+        ),
+        "get_default_label_template" => (
+            true,
+            sample_label_template_json(),
+            standard_errors_for(false, false, false),
+        ),
+        "record_label_print_log" => (
+            true,
+            sample_label_print_log_json(),
+            standard_errors_for(false, false, true),
+        ),
+        "list_label_print_logs" => (
+            true,
+            json!([sample_label_print_log_json()]),
+            standard_errors_for(false, false, false),
+        ),
+        "generate_qr_code_svg" => (
+            true,
+            json!("<svg viewBox=\"0 0 120 120\" xmlns=\"http://www.w3.org/2000/svg\"></svg>"),
+            standard_errors_for(false, false, true),
+        ),
         _ => return None,
     };
 
@@ -936,6 +1053,95 @@ fn sample_stock_movement_json() -> serde_json::Value {
         "reference_id": "NF-12345",
         "performed_by_user_id": "018f0000-0000-7000-8000-000000000002",
         "created_at": "2026-11-20T10:00:00Z"
+    })
+}
+
+fn sample_unit_batch_json() -> serde_json::Value {
+    json!({
+        "id": "018f0000-0000-7000-8000-000000000090",
+        "tenant_id": "018f0000-0000-7000-8000-000000000001",
+        "equipment_model_id": "018f0000-0000-7000-8000-000000000050",
+        "supplier_id": null,
+        "invoice_number": "NF-9988",
+        "acquisition_date": "2026-03-01",
+        "warranty_expires_at": "2027-03-01",
+        "cost_price_cents": 50000,
+        "quantity": 10,
+        "prefix_applied": "EQ",
+        "notes": "Entrada em lote para turnê",
+        "created_at": "2026-11-20T10:00:00Z",
+        "created_by": "018f0000-0000-7000-8000-000000000002"
+    })
+}
+
+fn sample_unit_batch_details_json() -> serde_json::Value {
+    json!({
+        "batch": sample_unit_batch_json(),
+        "model_name": "Pioneer CDJ-3000",
+        "supplier_name": null,
+        "first_tag": "EQ000001",
+        "last_tag": "EQ000010"
+    })
+}
+
+fn sample_container_json() -> serde_json::Value {
+    json!({
+        "id": "018f0000-0000-7000-8000-000000000091",
+        "tenant_id": "018f0000-0000-7000-8000-000000000001",
+        "code": "FC-001",
+        "name": "Flight Case Microfones Sem Fio",
+        "container_type": "flight_case",
+        "capacity": 8,
+        "current_warehouse_id": "018f0000-0000-7000-8000-000000000080",
+        "notes": "Case de alumínio reforçado com espuma interna",
+        "active": true,
+        "created_at": "2026-11-20T10:00:00Z",
+        "updated_at": "2026-11-20T10:00:00Z",
+        "deleted_at": null,
+        "created_by": "018f0000-0000-7000-8000-000000000002"
+    })
+}
+
+fn sample_label_template_json() -> serde_json::Value {
+    json!({
+        "id": "018f0000-0000-7000-8000-000000000092",
+        "tenant_id": "018f0000-0000-7000-8000-000000000001",
+        "name": "Padrão Rolo Térmico 50x30",
+        "description": "Etiqueta térmica para impressoras Zebra e Argox",
+        "media_type": "roll",
+        "width_mm": 50.0,
+        "height_mm": 30.0,
+        "columns": 1,
+        "rows": 1,
+        "horizontal_pitch_mm": null,
+        "vertical_pitch_mm": null,
+        "top_margin_mm": 0.0,
+        "left_margin_mm": 0.0,
+        "include_barcode": true,
+        "barcode_type": "code128",
+        "include_qr": true,
+        "include_logo": true,
+        "include_model_name": true,
+        "include_serial_number": true,
+        "custom_css": null,
+        "is_default": true,
+        "active": true,
+        "created_at": "2026-11-20T10:00:00Z",
+        "updated_at": "2026-11-20T10:00:00Z",
+        "deleted_at": null
+    })
+}
+
+fn sample_label_print_log_json() -> serde_json::Value {
+    json!({
+        "id": "018f0000-0000-7000-8000-000000000093",
+        "tenant_id": "018f0000-0000-7000-8000-000000000001",
+        "template_id": "018f0000-0000-7000-8000-000000000092",
+        "unit_ids_json": "[\"018f0000-0000-7000-8000-000000000081\"]",
+        "batch_id": null,
+        "total_printed": 1,
+        "printed_by": "018f0000-0000-7000-8000-000000000002",
+        "printed_at": "2026-11-20T10:00:00Z"
     })
 }
 
