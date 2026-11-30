@@ -5693,6 +5693,8 @@ mod tests {
                     daily_rate_cents: Some(35_000),
                     replacement_value_cents: None,
                     cost_price_cents: None,
+                    label_code: None,
+                    label_pattern: None,
                     active: true,
                     attribute_values: vec![
                         AttributeValueInput {
@@ -5775,6 +5777,8 @@ mod tests {
                     daily_rate_cents: Some(40_000),
                     replacement_value_cents: None,
                     cost_price_cents: None,
+                    label_code: None,
+                    label_pattern: None,
                     active: true,
                     attribute_values: vec![],
                     expected_updated_at: "stale-ts".to_string(),
@@ -5839,6 +5843,8 @@ mod tests {
                     daily_rate_cents: Some(35_000),
                     replacement_value_cents: None,
                     cost_price_cents: None,
+                    label_code: None,
+                    label_pattern: None,
                     active: true,
                     attribute_values: vec![
                         AttributeValueInput {
@@ -5982,6 +5988,8 @@ mod tests {
                     name: "Consoles Digitais".to_string(),
                     description: None,
                     sort_order: mesas.category.sort_order,
+                    label_code: None,
+                    label_pattern: None,
                     active: true,
                     expected_updated_at: mesas.category.updated_at.clone(),
                 },
@@ -6034,6 +6042,8 @@ mod tests {
                         daily_rate_cents: Some(35_000 + i),
                         replacement_value_cents: None,
                         cost_price_cents: None,
+                        label_code: None,
+                        label_pattern: None,
                         active: true,
                         attribute_values: vec![
                             AttributeValueInput {
@@ -6095,6 +6105,8 @@ mod tests {
                     daily_rate_cents: Some(50_000),
                     replacement_value_cents: None,
                     cost_price_cents: None,
+                    label_code: None,
+                    label_pattern: None,
                     active: true,
                     attribute_values: vec![],
                 },
@@ -6174,6 +6186,8 @@ mod tests {
                     name: "Categoria Inativa".to_string(),
                     description: None,
                     sort_order: 99,
+                    label_code: None,
+                    label_pattern: None,
                     active: false,
                 },
             )
@@ -6205,6 +6219,8 @@ mod tests {
                     daily_rate_cents: None,
                     replacement_value_cents: None,
                     cost_price_cents: None,
+                    label_code: None,
+                    label_pattern: None,
                     active: true,
                     attribute_values: vec![],
                 },
@@ -6240,6 +6256,8 @@ mod tests {
                     daily_rate_cents: None,
                     replacement_value_cents: None,
                     cost_price_cents: None,
+                    label_code: None,
+                    label_pattern: None,
                     active: true,
                     attribute_values: vec![],
                 },
@@ -6276,6 +6294,8 @@ mod tests {
                     daily_rate_cents: None,
                     replacement_value_cents: None,
                     cost_price_cents: None,
+                    label_code: None,
+                    label_pattern: None,
                     active: true,
                     attribute_values: vec![],
                     expected_updated_at: current_model.model.updated_at.clone(),
@@ -6313,6 +6333,8 @@ mod tests {
                     daily_rate_cents: None,
                     replacement_value_cents: None,
                     cost_price_cents: None,
+                    label_code: None,
+                    label_pattern: None,
                     active: true,
                     attribute_values: vec![],
                 },
@@ -6353,6 +6375,8 @@ mod tests {
                     daily_rate_cents: None,
                     replacement_value_cents: None,
                     cost_price_cents: None,
+                    label_code: None,
+                    label_pattern: None,
                     active: true,
                     attribute_values: vec![],
                 },
@@ -6515,6 +6539,8 @@ mod tests {
                     name: "DJ".to_string(),
                     description: None,
                     sort_order: 1,
+                    label_code: None,
+                    label_pattern: None,
                     active: true,
                 },
             )
@@ -6546,6 +6572,8 @@ mod tests {
                     daily_rate_cents: Some(50000),
                     replacement_value_cents: None,
                     cost_price_cents: None,
+                    label_code: None,
+                    label_pattern: None,
                     active: true,
                     attribute_values: vec![],
                 },
@@ -6578,6 +6606,8 @@ mod tests {
                     daily_rate_cents: Some(45000),
                     replacement_value_cents: None,
                     cost_price_cents: None,
+                    label_code: None,
+                    label_pattern: None,
                     active: true,
                     attribute_values: vec![],
                 },
@@ -7101,6 +7131,8 @@ mod tests {
                     name: "Luzes".to_string(),
                     description: None,
                     sort_order: 1,
+                    label_code: None,
+                    label_pattern: None,
                     active: true,
                 },
             )
@@ -7132,6 +7164,8 @@ mod tests {
                     daily_rate_cents: None,
                     replacement_value_cents: None,
                     cost_price_cents: None,
+                    label_code: None,
+                    label_pattern: None,
                     active: true,
                     attribute_values: vec![],
                 },
@@ -7922,6 +7956,8 @@ mod tests {
             return_by: None,
             usage_hours: 0,
             location_note: Some("Prateleira A1".to_string()),
+            batch_id: None,
+            container_id: None,
             active: true,
             created_at: now.clone(),
             updated_at: now.clone(),
@@ -8604,6 +8640,8 @@ mod tests {
                     daily_rate_cents: Some(15000),
                     replacement_value_cents: Some(850000),
                     cost_price_cents: Some(420000),
+                    label_code: None,
+                    label_pattern: None,
                     active: true,
                     attribute_values: vec![],
                 },
@@ -8640,6 +8678,8 @@ mod tests {
                     daily_rate_cents: Some(15000),
                     replacement_value_cents: Some(850000),
                     cost_price_cents: Some(420000),
+                    label_code: None,
+                    label_pattern: None,
                     active: true,
                     attribute_values: vec![],
                 },
@@ -8815,6 +8855,8 @@ mod tests {
                     daily_rate_cents: None,
                     replacement_value_cents: None,
                     cost_price_cents: None,
+                    label_code: None,
+                    label_pattern: None,
                     active: true,
                     attribute_values: vec![],
                 },
@@ -8840,6 +8882,8 @@ mod tests {
                     return_by: None,
                     usage_hours: None,
                     location_note: None,
+                    batch_id: None,
+                    container_id: None,
                 },
             )
             .await
@@ -8872,6 +8916,8 @@ mod tests {
                     daily_rate_cents: None,
                     replacement_value_cents: None,
                     cost_price_cents: None,
+                    label_code: None,
+                    label_pattern: None,
                     active: true,
                     attribute_values: vec![],
                     expected_updated_at: model_a.model.updated_at.clone(),
@@ -8906,6 +8952,8 @@ mod tests {
                     daily_rate_cents: None,
                     replacement_value_cents: None,
                     cost_price_cents: None,
+                    label_code: None,
+                    label_pattern: None,
                     active: true,
                     attribute_values: vec![],
                 },
@@ -8956,6 +9004,8 @@ mod tests {
                     daily_rate_cents: None,
                     replacement_value_cents: None,
                     cost_price_cents: None,
+                    label_code: None,
+                    label_pattern: None,
                     active: true,
                     attribute_values: vec![],
                     expected_updated_at: model_b.model.updated_at.clone(),
@@ -8990,6 +9040,8 @@ mod tests {
                     daily_rate_cents: None,
                     replacement_value_cents: None,
                     cost_price_cents: None,
+                    label_code: None,
+                    label_pattern: None,
                     active: true,
                     attribute_values: vec![],
                 },
@@ -9024,6 +9076,8 @@ mod tests {
                     daily_rate_cents: None,
                     replacement_value_cents: None,
                     cost_price_cents: None,
+                    label_code: None,
+                    label_pattern: None,
                     active: true,
                     attribute_values: vec![],
                     expected_updated_at: model_c.model.updated_at.clone(),
@@ -9197,6 +9251,395 @@ mod tests {
         assert!(
             null_serial_2.is_ok(),
             "Múltiplas unidades com serial NULL devem ser permitidas"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_task3_batches_containers_and_label_templates_end_to_end() {
+        use eventrent_core::{
+            AssignUnitToContainerInput, BarcodeType, ContainerType, ControlMode,
+            CreateCategoryInput, CreateEquipmentContainerInput, CreateEquipmentModelInput,
+            CreateLabelTemplateInput, CreateUnitBatchInput, CreateWarehouseInput,
+            EquipmentUnitFilter, MediaType, PhysicalCondition, PreviewBatchUnitsInput,
+            RecordLabelPrintLogInput, SessionInfo, TransferContainerInput, PERM_CATALOG_MANAGE,
+            PERM_CATALOG_READ, PERM_FINANCE_READ, PERM_INVENTORY_MANAGE, PERM_INVENTORY_READ,
+        };
+
+        let pool = init_memory_db().await.unwrap();
+        let store = SqliteStore::new(pool.clone()).into_bundle();
+        let tenant_id = ensure_default_tenant(store.tenants.as_ref(), store.branding.as_ref())
+            .await
+            .unwrap();
+        contract_system_roles(&store, &tenant_id).await;
+        let default_wh =
+            eventrent_core::ensure_default_inventory(&tenant_id, store.inventory.as_ref())
+                .await
+                .unwrap();
+
+        let services = CoreServices::new(store.clone());
+
+        let user_id = Uuid::now_v7().to_string();
+        let now = Utc::now().to_rfc3339();
+
+        sqlx::query(
+            "INSERT INTO app_user (id, tenant_id, name, email, password_hash, role_id, active, created_at, updated_at)
+             VALUES (?, ?, 'Proprietário', 'owner@local.test', 'hash', (SELECT id FROM role WHERE tenant_id = ? AND slug = 'owner'), 1, ?, ?)",
+        )
+        .bind(&user_id)
+        .bind(&tenant_id)
+        .bind(&tenant_id)
+        .bind(&now)
+        .bind(&now)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let session = SessionInfo {
+            user_id: user_id.clone(),
+            tenant_id: tenant_id.clone(),
+            name: "Proprietário".to_string(),
+            email: "owner@eventrent.local".to_string(),
+            role_id: "role_owner".to_string(),
+            role_name: "Proprietário".to_string(),
+            role_slug: "owner".to_string(),
+            permissions: vec![
+                PERM_CATALOG_READ.to_string(),
+                PERM_CATALOG_MANAGE.to_string(),
+                PERM_INVENTORY_READ.to_string(),
+                PERM_INVENTORY_MANAGE.to_string(),
+                PERM_FINANCE_READ.to_string(),
+                "finance:manage".to_string(),
+            ],
+            authenticated_at: now.clone(),
+            last_activity_at: now.clone(),
+            inactivity_timeout_minutes: 60,
+            auth_epoch: 1,
+        };
+
+        // 1. Cria Categoria com label_code e label_pattern
+        let cat = services
+            .create_category(
+                &session,
+                &CreateCategoryInput {
+                    parent_id: None,
+                    name: "Iluminação".to_string(),
+                    description: None,
+                    sort_order: 1,
+                    label_code: Some("ILU".to_string()),
+                    label_pattern: Some("{CAT}-{ANO}-{SEQ:4}".to_string()),
+                    active: true,
+                },
+            )
+            .await
+            .unwrap();
+
+        // 2. Cria Modelo Serializado
+        let model = services
+            .create_equipment_model(
+                &session,
+                &CreateEquipmentModelInput {
+                    category_id: cat.id.clone(),
+                    brand_id: None,
+                    name: "Moving Head Spot 300W".to_string(),
+                    model_code: Some("MHS300".to_string()),
+                    sku: Some("ILU-MHS-300".to_string()),
+                    ean: None,
+                    ncm: None,
+                    description: None,
+                    control_mode: ControlMode::Serialized,
+                    weight_kg: Some(15.0),
+                    length_cm: None,
+                    width_cm: None,
+                    height_cm: None,
+                    power_watts: Some(350),
+                    voltage: None,
+                    amperage: None,
+                    requires_case: true,
+                    units_per_case: Some(2),
+                    daily_rate_cents: Some(12000),
+                    replacement_value_cents: Some(450000),
+                    cost_price_cents: Some(300000),
+                    label_code: Some("SPOT".to_string()),
+                    label_pattern: None,
+                    active: true,
+                    attribute_values: vec![],
+                },
+            )
+            .await
+            .unwrap();
+
+        let model_id = model.model.id.clone();
+
+        // 3. Testa Pré-visualização de Etiquetas
+        let preview = services
+            .preview_batch_units(
+                &session,
+                &PreviewBatchUnitsInput {
+                    equipment_model_id: model_id.clone(),
+                    quantity: 3,
+                    custom_label_pattern: None,
+                },
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(preview.counter_key, "ILU-2026");
+        assert_eq!(preview.tags.len(), 3);
+        assert_eq!(preview.tags[0].sequence_number, 1);
+        assert_eq!(preview.tags[0].patrimony_tag, "ILU-2026-0001");
+        assert_eq!(preview.tags[1].patrimony_tag, "ILU-2026-0002");
+        assert_eq!(preview.tags[2].patrimony_tag, "ILU-2026-0003");
+
+        // O peek antes do batch ainda é 0 (preview não avança o contador)
+        let peek_before = store
+            .inventory
+            .peek_patrimony_counter(&tenant_id, &preview.counter_key)
+            .await
+            .unwrap();
+        assert_eq!(peek_before, 0);
+
+        // 4. Criação do Lote com 3 unidades
+        let batch = services
+            .create_unit_batch(
+                &session,
+                &CreateUnitBatchInput {
+                    equipment_model_id: model_id.clone(),
+                    warehouse_id: default_wh.id.clone(),
+                    quantity: 3,
+                    cost_price_cents: Some(300000),
+                    supplier_id: None,
+                    invoice_number: Some("NF-9988".to_string()),
+                    acquisition_date: None,
+                    warranty_expires_at: None,
+                    notes: Some("Lote inicial recebido".to_string()),
+                    physical_condition: Some(PhysicalCondition::New),
+                    initial_serial_numbers: Some(vec![
+                        "SN-SPOT-01".to_string(),
+                        "SN-SPOT-02".to_string(),
+                        "SN-SPOT-03".to_string(),
+                    ]),
+                    custom_label_pattern: None,
+                    container_id: None,
+                },
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(batch.quantity, 3);
+
+        // O contador agora avançou para 3
+        let peek_after = store
+            .inventory
+            .peek_patrimony_counter(&tenant_id, "ILU-2026")
+            .await
+            .unwrap();
+        assert_eq!(peek_after, 3);
+
+        // As 3 unidades foram criadas com seus patrimônios e batch_id
+        let units_in_batch = services
+            .list_equipment_units(
+                &session,
+                &EquipmentUnitFilter {
+                    batch_id: Some(batch.id.clone()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(units_in_batch.items.len(), 3);
+        assert_eq!(units_in_batch.items[0].unit.patrimony_tag, "ILU-2026-0001");
+        assert_eq!(units_in_batch.items[1].unit.patrimony_tag, "ILU-2026-0002");
+        assert_eq!(units_in_batch.items[2].unit.patrimony_tag, "ILU-2026-0003");
+
+        // O saldo do depósito aumentou em 3
+        let balance = services
+            .get_stock_balance(&session, &default_wh.id, &model_id)
+            .await
+            .unwrap();
+        assert_eq!(balance.quantity_on_hand, 3);
+
+        // 5. Contêineres e Flight Cases
+        let container = services
+            .create_container(
+                &session,
+                &CreateEquipmentContainerInput {
+                    code: "CASE-01".to_string(),
+                    name: "Flight Case Duplo MHS".to_string(),
+                    container_type: ContainerType::FlightCase,
+                    current_warehouse_id: default_wh.id.clone(),
+                    capacity: Some(2),
+                    notes: Some("Case com rodízios azuis".to_string()),
+                },
+            )
+            .await
+            .unwrap();
+
+        let unit1_id = units_in_batch.items[0].unit.id.clone();
+        let unit2_id = units_in_batch.items[1].unit.id.clone();
+        let unit3_id = units_in_batch.items[2].unit.id.clone();
+
+        // Empacota 2 unidades no contêiner
+        services
+            .assign_unit_to_container(
+                &session,
+                &AssignUnitToContainerInput {
+                    unit_id: unit1_id.clone(),
+                    container_id: Some(container.id.clone()),
+                },
+            )
+            .await
+            .unwrap();
+
+        services
+            .assign_unit_to_container(
+                &session,
+                &AssignUnitToContainerInput {
+                    unit_id: unit2_id.clone(),
+                    container_id: Some(container.id.clone()),
+                },
+            )
+            .await
+            .unwrap();
+
+        // Tentativa de empacotar 3ª unidade excede capacidade (capacidade = 2)
+        let excede_cap = services
+            .assign_unit_to_container(
+                &session,
+                &AssignUnitToContainerInput {
+                    unit_id: unit3_id.clone(),
+                    container_id: Some(container.id.clone()),
+                },
+            )
+            .await;
+        assert!(excede_cap.is_err(), "Deve falhar por capacidade excedida");
+
+        // 6. Transferência Conjunta do Contêiner para Segundo Depósito
+        let wh2 = services
+            .create_warehouse(
+                &session,
+                &CreateWarehouseInput {
+                    name: "Filial Galpão B".to_string(),
+                    code: "GALPAO-B".to_string(),
+                    description: None,
+                    address_line1: None,
+                    address_line2: None,
+                    city: None,
+                    state: None,
+                    postal_code: None,
+                    is_default: Some(false),
+                },
+            )
+            .await
+            .unwrap();
+
+        let transferred = services
+            .transfer_container(
+                &session,
+                &TransferContainerInput {
+                    container_id: container.id.clone(),
+                    destination_warehouse_id: wh2.id.clone(),
+                    reason: Some("Envio de case para evento".to_string()),
+                },
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(transferred.current_warehouse_id, wh2.id);
+
+        // Ambas as unidades dentro do contêiner agora pertencem ao wh2
+        let u1_after = services
+            .get_equipment_unit(&session, &unit1_id)
+            .await
+            .unwrap();
+        let u2_after = services
+            .get_equipment_unit(&session, &unit2_id)
+            .await
+            .unwrap();
+        assert_eq!(u1_after.unit.warehouse_id, wh2.id);
+        assert_eq!(u2_after.unit.warehouse_id, wh2.id);
+
+        // A unidade 3 (não empacotada) continua no default_wh
+        let u3_after = services
+            .get_equipment_unit(&session, &unit3_id)
+            .await
+            .unwrap();
+        assert_eq!(u3_after.unit.warehouse_id, default_wh.id);
+
+        // Saldo no default_wh caiu para 1, e no wh2 subiu para 2
+        let bal1 = services
+            .get_stock_balance(&session, &default_wh.id, &model_id)
+            .await
+            .unwrap();
+        let bal2 = services
+            .get_stock_balance(&session, &wh2.id, &model_id)
+            .await
+            .unwrap();
+        assert_eq!(bal1.quantity_on_hand, 1);
+        assert_eq!(bal2.quantity_on_hand, 2);
+
+        // 7. Templates de Etiquetas e Print Log Append-Only
+        let template = services
+            .create_label_template(
+                &session,
+                &CreateLabelTemplateInput {
+                    name: "Zebra 50x30 Rolo".to_string(),
+                    description: None,
+                    media_type: MediaType::Roll,
+                    width_mm: 50.0,
+                    height_mm: 30.0,
+                    columns: Some(1),
+                    rows: Some(1),
+                    horizontal_pitch_mm: None,
+                    vertical_pitch_mm: None,
+                    top_margin_mm: Some(0.0),
+                    left_margin_mm: Some(0.0),
+                    include_barcode: Some(true),
+                    barcode_type: Some(BarcodeType::Code128),
+                    include_qr: Some(true),
+                    include_logo: Some(false),
+                    include_model_name: Some(true),
+                    include_serial_number: Some(true),
+                    custom_css: None,
+                    is_default: Some(true),
+                },
+            )
+            .await
+            .unwrap();
+
+        let print_log = services
+            .record_label_print_log(
+                &session,
+                &RecordLabelPrintLogInput {
+                    template_id: Some(template.id.clone()),
+                    unit_ids: vec![unit1_id.clone(), unit2_id.clone()],
+                    batch_id: Some(batch.id.clone()),
+                    total_printed: 2,
+                },
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(print_log.total_printed, 2);
+
+        // Trigger append-only no banco impede alteração ou deleção do log de impressão
+        let update_log_err =
+            sqlx::query("UPDATE label_print_log SET total_printed = 10 WHERE id = ?")
+                .bind(&print_log.id)
+                .execute(&pool)
+                .await;
+        assert!(
+            update_log_err.is_err(),
+            "Trigger deve impedir UPDATE em label_print_log"
+        );
+
+        let delete_log_err = sqlx::query("DELETE FROM label_print_log WHERE id = ?")
+            .bind(&print_log.id)
+            .execute(&pool)
+            .await;
+        assert!(
+            delete_log_err.is_err(),
+            "Trigger deve impedir DELETE em label_print_log"
         );
     }
 }

@@ -3182,6 +3182,147 @@ mod unit_tests {
             ) -> crate::error::Result<Vec<crate::domain::StockMovement>> {
                 unreachable!()
             }
+            async fn reserve_patrimony_block(
+                &self,
+                _: &str,
+                _: &str,
+                _: i64,
+            ) -> crate::error::Result<(i64, i64)> {
+                unreachable!()
+            }
+            async fn peek_patrimony_counter(&self, _: &str, _: &str) -> crate::error::Result<i64> {
+                unreachable!()
+            }
+            async fn create_unit_batch(
+                &self,
+                _: &crate::domain::UnitBatch,
+            ) -> crate::error::Result<()> {
+                unreachable!()
+            }
+            async fn find_unit_batch_by_id(
+                &self,
+                _: &str,
+                _: &str,
+            ) -> crate::error::Result<Option<crate::domain::UnitBatch>> {
+                unreachable!()
+            }
+            async fn list_unit_batches(
+                &self,
+                _: &str,
+                _: &crate::domain::UnitBatchFilter,
+            ) -> crate::error::Result<Vec<crate::domain::UnitBatchDetails>> {
+                unreachable!()
+            }
+            async fn create_container(
+                &self,
+                _: &crate::domain::EquipmentContainer,
+            ) -> crate::error::Result<()> {
+                unreachable!()
+            }
+            async fn update_container(
+                &self,
+                _: &crate::domain::EquipmentContainer,
+            ) -> crate::error::Result<()> {
+                unreachable!()
+            }
+            async fn delete_container(&self, _: &str, _: &str) -> crate::error::Result<()> {
+                unreachable!()
+            }
+            async fn find_container_by_id(
+                &self,
+                _: &str,
+                _: &str,
+            ) -> crate::error::Result<Option<crate::domain::EquipmentContainer>> {
+                unreachable!()
+            }
+            async fn find_container_by_code(
+                &self,
+                _: &str,
+                _: &str,
+            ) -> crate::error::Result<Option<crate::domain::EquipmentContainer>> {
+                unreachable!()
+            }
+            async fn list_containers(
+                &self,
+                _: &str,
+                _: Option<&str>,
+            ) -> crate::error::Result<Vec<crate::domain::EquipmentContainerWithCount>> {
+                unreachable!()
+            }
+            async fn count_container_units(&self, _: &str, _: &str) -> crate::error::Result<i64> {
+                unreachable!()
+            }
+            async fn list_container_units(
+                &self,
+                _: &str,
+                _: &str,
+            ) -> crate::error::Result<Vec<crate::domain::EquipmentUnit>> {
+                unreachable!()
+            }
+            async fn set_unit_container(
+                &self,
+                _: &str,
+                _: &str,
+                _: Option<&str>,
+            ) -> crate::error::Result<()> {
+                unreachable!()
+            }
+            async fn transfer_container_and_units(
+                &self,
+                _: &str,
+                _: &str,
+                _: &str,
+                _: &[crate::domain::StockMovement],
+            ) -> crate::error::Result<()> {
+                unreachable!()
+            }
+            async fn create_label_template(
+                &self,
+                _: &crate::domain::LabelTemplate,
+            ) -> crate::error::Result<()> {
+                unreachable!()
+            }
+            async fn update_label_template(
+                &self,
+                _: &crate::domain::LabelTemplate,
+            ) -> crate::error::Result<()> {
+                unreachable!()
+            }
+            async fn delete_label_template(&self, _: &str, _: &str) -> crate::error::Result<()> {
+                unreachable!()
+            }
+            async fn find_label_template_by_id(
+                &self,
+                _: &str,
+                _: &str,
+            ) -> crate::error::Result<Option<crate::domain::LabelTemplate>> {
+                unreachable!()
+            }
+            async fn get_default_label_template(
+                &self,
+                _: &str,
+            ) -> crate::error::Result<Option<crate::domain::LabelTemplate>> {
+                unreachable!()
+            }
+            async fn list_label_templates(
+                &self,
+                _: &str,
+            ) -> crate::error::Result<Vec<crate::domain::LabelTemplate>> {
+                unreachable!()
+            }
+            async fn record_label_print_log(
+                &self,
+                _: &crate::domain::LabelPrintLog,
+            ) -> crate::error::Result<()> {
+                unreachable!()
+            }
+            async fn list_label_print_logs(
+                &self,
+                _: &str,
+                _: usize,
+            ) -> crate::error::Result<Vec<crate::domain::LabelPrintLog>> {
+                unreachable!()
+            }
         }
 
         let dummy = Arc::new(DummyStore);
@@ -4533,6 +4674,8 @@ mod unit_tests {
             name_normalized: name.to_lowercase(),
             description: None,
             sort_order: 0,
+            label_code: None,
+            label_pattern: None,
             active: true,
             created_at: "2026-01-01T00:00:00Z".to_string(),
             updated_at: "2026-01-01T00:00:00Z".to_string(),

@@ -1,0 +1,647 @@
+use chrono::Utc;
+use serde::{Deserialize, Serialize};
+
+use crate::domain::inventory::PhysicalCondition;
+use crate::domain::validation::ensure_no_control_or_invisible_chars;
+use crate::error::{CoreError, Result};
+
+pub const MAX_CONTAINER_CODE_LEN: usize = 30;
+pub const MAX_CONTAINER_NAME_LEN: usize = 120;
+pub const MAX_TEMPLATE_NAME_LEN: usize = 120;
+pub const MAX_LABEL_PATTERN_LEN: usize = 100;
+pub const MAX_LABEL_CODE_LEN: usize = 20;
+
+// ============================================================================
+// Enums
+// ============================================================================
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ContainerType {
+    #[default]
+    FlightCase,
+    Rack,
+    Bag,
+    Pallet,
+    Custom,
+}
+
+impl ContainerType {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::FlightCase => "flight_case",
+            Self::Rack => "rack",
+            Self::Bag => "bag",
+            Self::Pallet => "pallet",
+            Self::Custom => "custom",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Result<Self> {
+        match raw.trim().to_lowercase().as_str() {
+            "flight_case" | "flightcase" | "case" => Ok(Self::FlightCase),
+            "rack" => Ok(Self::Rack),
+            "bag" => Ok(Self::Bag),
+            "pallet" => Ok(Self::Pallet),
+            "custom" | "box" | "other" => Ok(Self::Custom),
+            other => Err(CoreError::Validation(format!(
+                "Tipo de contêiner inválido: '{other}'. Valores permitidos: flight_case, rack, bag, pallet, custom."
+            ))),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum MediaType {
+    #[default]
+    Roll,
+    SheetA4,
+}
+
+impl MediaType {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Roll => "roll",
+            Self::SheetA4 => "sheet_a4",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Result<Self> {
+        match raw.trim().to_lowercase().as_str() {
+            "roll" | "roll_thermal" => Ok(Self::Roll),
+            "sheet_a4" | "sheet" | "a4" => Ok(Self::SheetA4),
+            other => Err(CoreError::Validation(format!(
+                "Tipo de mídia de etiqueta inválido: '{other}'. Valores permitidos: roll, sheet_a4."
+            ))),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum BarcodeType {
+    #[default]
+    Code128,
+    None,
+}
+
+impl BarcodeType {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Code128 => "code128",
+            Self::None => "none",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Result<Self> {
+        match raw.trim().to_lowercase().as_str() {
+            "code128" => Ok(Self::Code128),
+            "none" => Ok(Self::None),
+            other => Err(CoreError::Validation(format!(
+                "Tipo de código de barras inválido: '{other}'. Valores permitidos: code128, none."
+            ))),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum TargetPrintType {
+    #[default]
+    SingleUnit,
+    Batch,
+    Container,
+    ModelStock,
+}
+
+impl TargetPrintType {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::SingleUnit => "single_unit",
+            Self::Batch => "batch",
+            Self::Container => "container",
+            Self::ModelStock => "model_stock",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Result<Self> {
+        match raw.trim().to_lowercase().as_str() {
+            "single_unit" | "unit" => Ok(Self::SingleUnit),
+            "batch" => Ok(Self::Batch),
+            "container" => Ok(Self::Container),
+            "model_stock" | "model" => Ok(Self::ModelStock),
+            other => Err(CoreError::Validation(format!(
+                "Tipo de destino de impressão inválido: '{other}'. Valores permitidos: single_unit, batch, container, model_stock."
+            ))),
+        }
+    }
+}
+
+// ============================================================================
+// Motor de Esquema de Etiquetas (LabelPattern)
+// ============================================================================
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LabelPattern {
+    pub raw: String,
+    pub seq_width: usize,
+    pub template_prefix: String,
+    pub template_suffix: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct LabelPatternContext<'a> {
+    pub prefix: Option<&'a str>,
+    pub category_code: Option<&'a str>,
+    pub model_code: Option<&'a str>,
+    pub year: Option<i32>,
+}
+
+impl LabelPattern {
+    pub const DEFAULT_PATTERN: &'static str = "{CAT}-{ANO}-{SEQ:4}";
+    pub const FALLBACK_PATTERN: &'static str = "EQ{SEQ:6}";
+
+    /// Analisa e valida uma string de padrão de etiqueta.
+    /// Exige exatamente um token `{SEQ:N}` onde `1 <= N <= 12`.
+    pub fn parse(pattern: &str) -> Result<Self> {
+        let trimmed = pattern.trim();
+        ensure_no_control_or_invisible_chars("padrão de etiqueta", trimmed)?;
+
+        if trimmed.is_empty() {
+            return Err(CoreError::Validation(
+                "Padrão de etiqueta não pode ser vazio.".into(),
+            ));
+        }
+        if trimmed.len() > MAX_LABEL_PATTERN_LEN {
+            return Err(CoreError::Validation(format!(
+                "Padrão de etiqueta não pode exceder {MAX_LABEL_PATTERN_LEN} caracteres."
+            )));
+        }
+
+        let seq_matches: Vec<(usize, usize, usize)> = {
+            let mut matches = Vec::new();
+            let mut cursor = 0;
+            while let Some(start) = trimmed[cursor..].find("{SEQ:") {
+                let abs_start = cursor + start;
+                if let Some(end) = trimmed[abs_start..].find('}') {
+                    let abs_end = abs_start + end;
+                    let width_str = &trimmed[abs_start + 5..abs_end];
+                    if let Ok(w) = width_str.parse::<usize>() {
+                        matches.push((abs_start, abs_end, w));
+                    } else {
+                        return Err(CoreError::Validation(format!(
+                            "Largura da sequência inválida em '{width_str}'. Deve ser um número de 1 a 12."
+                        )));
+                    }
+                    cursor = abs_end + 1;
+                } else {
+                    return Err(CoreError::Validation(
+                        "Marcador de sequência '{SEQ:' não foi fechado com '}'.".into(),
+                    ));
+                }
+            }
+            matches
+        };
+
+        if seq_matches.is_empty() {
+            return Err(CoreError::Validation(
+                "Padrão de etiqueta deve conter exatamente um marcador de sequência {SEQ:N} (ex: {SEQ:4}).".into(),
+            ));
+        }
+        if seq_matches.len() > 1 {
+            return Err(CoreError::Validation(
+                "Padrão de etiqueta não pode conter múltiplos marcadores de sequência {SEQ:N}."
+                    .into(),
+            ));
+        }
+
+        let (seq_start, seq_end, seq_width) = seq_matches[0];
+        if !(1..=12).contains(&seq_width) {
+            return Err(CoreError::Validation(format!(
+                "Largura da sequência deve estar entre 1 e 12 (recebido: {seq_width})."
+            )));
+        }
+
+        let template_prefix = trimmed[..seq_start].to_string();
+        let template_suffix = trimmed[seq_end + 1..].to_string();
+
+        Ok(Self {
+            raw: trimmed.to_string(),
+            seq_width,
+            template_prefix,
+            template_suffix,
+        })
+    }
+
+    fn replace_tokens(&self, template: &str, ctx: &LabelPatternContext) -> String {
+        let current_year = ctx
+            .year
+            .unwrap_or_else(|| Utc::now().format("%Y").to_string().parse().unwrap_or(2026));
+        let year_4 = format!("{current_year:04}");
+        let year_2 = format!("{:02}", current_year % 100);
+
+        let prefix_val = ctx.prefix.unwrap_or("EQ").trim();
+        let cat_val = ctx.category_code.unwrap_or("GEN").trim();
+        let model_val = ctx.model_code.unwrap_or("MOD").trim();
+
+        template
+            .replace("{PREFIXO}", prefix_val)
+            .replace("{PREFIX}", prefix_val)
+            .replace("{CAT}", cat_val)
+            .replace("{CATEGORIA}", cat_val)
+            .replace("{MODELO}", model_val)
+            .replace("{MODEL}", model_val)
+            .replace("{ANO}", &year_4)
+            .replace("{YYYY}", &year_4)
+            .replace("{YY}", &year_2)
+    }
+
+    /// Resolve a chave estática do contador atômico (`counter_key`).
+    /// A chave é formada pelos tokens resolvidos em torno do marcador de sequência,
+    /// limpando separadores pontuais extras.
+    pub fn resolve_counter_key(&self, ctx: &LabelPatternContext) -> String {
+        let prefix_part = self.replace_tokens(&self.template_prefix, ctx);
+        let suffix_part = self.replace_tokens(&self.template_suffix, ctx);
+
+        let raw_key = format!("{prefix_part}{suffix_part}");
+        let cleaned = raw_key
+            .trim_matches(|c: char| {
+                c == '-' || c == '_' || c == '.' || c == '/' || c.is_whitespace()
+            })
+            .to_uppercase();
+
+        if cleaned.is_empty() {
+            "GLOBAL".to_string()
+        } else {
+            cleaned
+        }
+    }
+
+    /// Renderiza uma tag patrimonial completa dado um sequencial numérico.
+    pub fn render(&self, seq: i64, ctx: &LabelPatternContext) -> String {
+        let prefix_part = self.replace_tokens(&self.template_prefix, ctx);
+        let suffix_part = self.replace_tokens(&self.template_suffix, ctx);
+
+        let formatted_seq = format!("{:0width$}", seq.max(0), width = self.seq_width);
+        format!("{prefix_part}{formatted_seq}{suffix_part}")
+    }
+}
+
+// ============================================================================
+// Modelos de Domínio: Lotes (UnitBatch)
+// ============================================================================
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UnitBatch {
+    pub id: String,
+    pub tenant_id: String,
+    pub equipment_model_id: String,
+    pub supplier_id: Option<String>,
+    pub invoice_number: Option<String>,
+    pub acquisition_date: Option<String>,
+    pub warranty_expires_at: Option<String>,
+    pub cost_price_cents: Option<i64>,
+    pub quantity: i64,
+    pub prefix_applied: String,
+    pub notes: Option<String>,
+    pub created_at: String,
+    pub created_by: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UnitBatchDetails {
+    pub batch: UnitBatch,
+    pub model_name: String,
+    pub supplier_name: Option<String>,
+    pub units_count: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateUnitBatchInput {
+    pub equipment_model_id: String,
+    pub warehouse_id: String,
+    pub quantity: i64,
+    pub cost_price_cents: Option<i64>,
+    pub supplier_id: Option<String>,
+    pub invoice_number: Option<String>,
+    pub acquisition_date: Option<String>,
+    pub warranty_expires_at: Option<String>,
+    pub notes: Option<String>,
+    pub physical_condition: Option<PhysicalCondition>,
+    pub initial_serial_numbers: Option<Vec<String>>,
+    pub custom_label_pattern: Option<String>,
+    pub container_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PreviewBatchUnitsInput {
+    pub equipment_model_id: String,
+    pub quantity: i64,
+    pub custom_label_pattern: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BatchPreviewItem {
+    pub sequence_number: i64,
+    pub patrimony_tag: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PreviewBatchResult {
+    pub counter_key: String,
+    pub current_seq: i64,
+    pub resolved_pattern: String,
+    pub tags: Vec<BatchPreviewItem>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct UnitBatchFilter {
+    pub equipment_model_id: Option<String>,
+    pub supplier_id: Option<String>,
+    pub query: Option<String>,
+    pub limit: Option<usize>,
+    pub offset: Option<usize>,
+}
+
+// ============================================================================
+// Modelos de Domínio: Contêineres (EquipmentContainer)
+// ============================================================================
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EquipmentContainer {
+    pub id: String,
+    pub tenant_id: String,
+    pub code: String,
+    pub name: String,
+    pub container_type: ContainerType,
+    pub capacity: i64,
+    pub current_warehouse_id: String,
+    pub notes: Option<String>,
+    pub active: bool,
+    pub created_at: String,
+    pub updated_at: String,
+    pub deleted_at: Option<String>,
+    pub created_by: Option<String>,
+}
+
+impl EquipmentContainer {
+    pub fn warehouse_id(&self) -> &str {
+        &self.current_warehouse_id
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EquipmentContainerWithCount {
+    pub container: EquipmentContainer,
+    pub warehouse_name: String,
+    pub units_count: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateEquipmentContainerInput {
+    pub code: String,
+    pub name: String,
+    pub container_type: ContainerType,
+    pub capacity: Option<i64>,
+    pub current_warehouse_id: String,
+    pub notes: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdateEquipmentContainerInput {
+    pub expected_updated_at: String,
+    pub code: String,
+    pub name: String,
+    pub container_type: ContainerType,
+    pub capacity: Option<i64>,
+    pub current_warehouse_id: String,
+    pub notes: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TransferContainerInput {
+    pub container_id: String,
+    pub destination_warehouse_id: String,
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AssignUnitToContainerInput {
+    pub unit_id: String,
+    pub container_id: Option<String>,
+}
+
+// ============================================================================
+// Modelos de Domínio: Modelos de Etiquetas (LabelTemplate)
+// ============================================================================
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LabelTemplate {
+    pub id: String,
+    pub tenant_id: String,
+    pub name: String,
+    pub description: Option<String>,
+    pub media_type: MediaType,
+    pub width_mm: f64,
+    pub height_mm: f64,
+    pub columns: i64,
+    pub rows: i64,
+    pub horizontal_pitch_mm: Option<f64>,
+    pub vertical_pitch_mm: Option<f64>,
+    pub top_margin_mm: f64,
+    pub left_margin_mm: f64,
+    pub include_barcode: bool,
+    pub barcode_type: BarcodeType,
+    pub include_qr: bool,
+    pub include_logo: bool,
+    pub include_model_name: bool,
+    pub include_serial_number: bool,
+    pub custom_css: Option<String>,
+    pub is_default: bool,
+    pub active: bool,
+    pub created_at: String,
+    pub updated_at: String,
+    pub deleted_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateLabelTemplateInput {
+    pub name: String,
+    pub description: Option<String>,
+    pub media_type: MediaType,
+    pub width_mm: f64,
+    pub height_mm: f64,
+    pub columns: Option<i64>,
+    pub rows: Option<i64>,
+    pub horizontal_pitch_mm: Option<f64>,
+    pub vertical_pitch_mm: Option<f64>,
+    pub top_margin_mm: Option<f64>,
+    pub left_margin_mm: Option<f64>,
+    pub include_barcode: Option<bool>,
+    pub barcode_type: Option<BarcodeType>,
+    pub include_qr: Option<bool>,
+    pub include_logo: Option<bool>,
+    pub include_model_name: Option<bool>,
+    pub include_serial_number: Option<bool>,
+    pub custom_css: Option<String>,
+    pub is_default: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdateLabelTemplateInput {
+    pub expected_updated_at: String,
+    pub name: String,
+    pub description: Option<String>,
+    pub media_type: MediaType,
+    pub width_mm: f64,
+    pub height_mm: f64,
+    pub columns: Option<i64>,
+    pub rows: Option<i64>,
+    pub horizontal_pitch_mm: Option<f64>,
+    pub vertical_pitch_mm: Option<f64>,
+    pub top_margin_mm: Option<f64>,
+    pub left_margin_mm: Option<f64>,
+    pub include_barcode: Option<bool>,
+    pub barcode_type: Option<BarcodeType>,
+    pub include_qr: Option<bool>,
+    pub include_logo: Option<bool>,
+    pub include_model_name: Option<bool>,
+    pub include_serial_number: Option<bool>,
+    pub custom_css: Option<String>,
+    pub is_default: Option<bool>,
+}
+
+// ============================================================================
+// Modelos de Domínio: Log de Impressão (LabelPrintLog)
+// ============================================================================
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LabelPrintLog {
+    pub id: String,
+    pub tenant_id: String,
+    pub template_id: Option<String>,
+    pub unit_ids_json: String,
+    pub batch_id: Option<String>,
+    pub total_printed: i64,
+    pub printed_by: String,
+    pub printed_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RecordLabelPrintLogInput {
+    pub template_id: Option<String>,
+    pub unit_ids: Vec<String>,
+    pub batch_id: Option<String>,
+    pub total_printed: i64,
+}
+
+// ============================================================================
+// Testes Unitários Puros
+// ============================================================================
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_label_pattern_parsing_and_rendering() {
+        let pattern = LabelPattern::parse("{CAT}-{ANO}-{SEQ:4}").expect("valid pattern");
+        assert_eq!(pattern.seq_width, 4);
+
+        let ctx = LabelPatternContext {
+            prefix: None,
+            category_code: Some("ILU"),
+            model_code: Some("PAR64"),
+            year: Some(2026),
+        };
+
+        assert_eq!(pattern.resolve_counter_key(&ctx), "ILU-2026");
+        assert_eq!(pattern.render(1, &ctx), "ILU-2026-0001");
+        assert_eq!(pattern.render(42, &ctx), "ILU-2026-0042");
+        assert_eq!(pattern.render(9999, &ctx), "ILU-2026-9999");
+        // Quando ultrapassa a largura, não trunca:
+        assert_eq!(pattern.render(12345, &ctx), "ILU-2026-12345");
+    }
+
+    #[test]
+    fn test_label_pattern_with_prefix_and_yy() {
+        let pattern = LabelPattern::parse("{PREFIXO}-{YY}-{SEQ:6}").expect("valid pattern");
+        let ctx = LabelPatternContext {
+            prefix: Some("EVR"),
+            category_code: None,
+            model_code: None,
+            year: Some(2026),
+        };
+
+        assert_eq!(pattern.resolve_counter_key(&ctx), "EVR-26");
+        assert_eq!(pattern.render(5, &ctx), "EVR-26-000005");
+    }
+
+    #[test]
+    fn test_label_pattern_pure_seq() {
+        let pattern = LabelPattern::parse("{SEQ:6}").expect("valid pure seq");
+        let ctx = LabelPatternContext::default();
+        assert_eq!(pattern.resolve_counter_key(&ctx), "GLOBAL");
+        assert_eq!(pattern.render(1, &ctx), "000001");
+    }
+
+    #[test]
+    fn test_label_pattern_invalid_cases() {
+        assert!(LabelPattern::parse("").is_err());
+        assert!(LabelPattern::parse("ILU-2026").is_err(), "must have SEQ");
+        assert!(
+            LabelPattern::parse("{SEQ:4}-{SEQ:4}").is_err(),
+            "multiple SEQ not allowed"
+        );
+        assert!(
+            LabelPattern::parse("{SEQ:0}").is_err(),
+            "seq width 0 invalid"
+        );
+        assert!(
+            LabelPattern::parse("{SEQ:13}").is_err(),
+            "seq width 13 invalid"
+        );
+        assert!(
+            LabelPattern::parse("{SEQ:abc}").is_err(),
+            "seq width non-numeric"
+        );
+        assert!(LabelPattern::parse("{SEQ:4").is_err(), "unclosed bracket");
+    }
+
+    #[test]
+    fn test_enums_parsing_and_str() {
+        assert_eq!(
+            ContainerType::parse("flight_case").unwrap(),
+            ContainerType::FlightCase
+        );
+        assert_eq!(
+            ContainerType::parse("case").unwrap(),
+            ContainerType::FlightCase
+        );
+        assert_eq!(ContainerType::parse("rack").unwrap(), ContainerType::Rack);
+        assert!(ContainerType::parse("invalid").is_err());
+
+        assert_eq!(MediaType::parse("roll").unwrap(), MediaType::Roll);
+        assert_eq!(MediaType::parse("sheet_a4").unwrap(), MediaType::SheetA4);
+        assert!(MediaType::parse("unknown").is_err());
+
+        assert_eq!(BarcodeType::parse("code128").unwrap(), BarcodeType::Code128);
+        assert_eq!(BarcodeType::parse("none").unwrap(), BarcodeType::None);
+        assert!(BarcodeType::parse("unknown").is_err());
+
+        assert_eq!(
+            TargetPrintType::parse("single_unit").unwrap(),
+            TargetPrintType::SingleUnit
+        );
+        assert_eq!(
+            TargetPrintType::parse("batch").unwrap(),
+            TargetPrintType::Batch
+        );
+        assert_eq!(
+            TargetPrintType::parse("container").unwrap(),
+            TargetPrintType::Container
+        );
+        assert!(TargetPrintType::parse("unknown").is_err());
+    }
+}

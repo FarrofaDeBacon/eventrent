@@ -340,6 +340,8 @@ pub struct EquipmentUnit {
     pub return_by: Option<String>,
     pub usage_hours: i64,
     pub location_note: Option<String>,
+    pub batch_id: Option<String>,
+    pub container_id: Option<String>,
     pub active: bool,
     pub created_at: String,
     pub updated_at: String,
@@ -422,6 +424,8 @@ pub struct CreateEquipmentUnitInput {
     pub return_by: Option<String>,
     pub usage_hours: Option<i64>,
     pub location_note: Option<String>,
+    pub batch_id: Option<String>,
+    pub container_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -441,6 +445,7 @@ pub struct UpdateEquipmentUnitInput {
     pub return_by: Option<String>,
     pub usage_hours: Option<i64>,
     pub location_note: Option<String>,
+    pub container_id: Option<String>,
     pub active: Option<bool>,
     pub status_change_reason: Option<String>,
 }
@@ -471,6 +476,8 @@ pub struct EquipmentUnitFilter {
     pub cursor: Option<String>,
     pub limit: Option<usize>,
     pub active_only: Option<bool>,
+    pub batch_id: Option<String>,
+    pub container_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

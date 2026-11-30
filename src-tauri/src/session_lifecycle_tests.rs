@@ -1176,6 +1176,8 @@ async fn test_inventory_permissions_enforced_at_core_level_and_financial_masking
                 description: None,
                 sort_order: 1,
                 active: true,
+                label_code: None,
+                label_pattern: None,
             },
         )
         .await
@@ -1205,6 +1207,8 @@ async fn test_inventory_permissions_enforced_at_core_level_and_financial_masking
         cost_price_cents: Some(85000),
         active: true,
         attribute_values: vec![],
+        label_code: None,
+        label_pattern: None,
     };
 
     let model = app_state
@@ -1229,6 +1233,8 @@ async fn test_inventory_permissions_enforced_at_core_level_and_financial_masking
         return_by: None,
         usage_hours: None,
         location_note: None,
+        batch_id: None,
+        container_id: None,
     };
 
     assert!(
@@ -1276,6 +1282,7 @@ async fn test_inventory_permissions_enforced_at_core_level_and_financial_masking
         location_note: None,
         active: None,
         status_change_reason: Some("Manutenção preventiva".to_string()),
+        container_id: None,
     };
     assert!(
         matches!(
@@ -1419,6 +1426,8 @@ async fn test_inventory_audit_log_transactional_and_financial_free() {
                 description: None,
                 active: true,
                 sort_order: 0,
+                label_code: None,
+                label_pattern: None,
             },
         )
         .await
@@ -1452,6 +1461,8 @@ async fn test_inventory_audit_log_transactional_and_financial_free() {
                 cost_price_cents: Some(50000),
                 active: true,
                 attribute_values: vec![],
+                label_code: None,
+                label_pattern: None,
             },
         )
         .await
@@ -1596,6 +1607,8 @@ async fn test_inventory_audit_log_transactional_and_financial_free() {
                 return_by: None,
                 usage_hours: None,
                 location_note: None,
+                batch_id: None,
+                container_id: None,
             },
         )
         .await
@@ -1627,6 +1640,7 @@ async fn test_inventory_audit_log_transactional_and_financial_free() {
                 location_note: None,
                 active: None,
                 status_change_reason: Some("Manutenção preventiva regular".to_string()),
+                container_id: None,
             },
         )
         .await
@@ -1670,6 +1684,8 @@ async fn test_inventory_audit_log_transactional_and_financial_free() {
                 return_by: None,
                 usage_hours: None,
                 location_note: None,
+                batch_id: None,
+                container_id: None,
             },
         )
         .await
@@ -1710,6 +1726,8 @@ async fn test_inventory_audit_log_transactional_and_financial_free() {
                 cost_price_cents: Some(2500),
                 active: true,
                 attribute_values: vec![],
+                label_code: None,
+                label_pattern: None,
             },
         )
         .await
@@ -1859,6 +1877,8 @@ async fn test_inventory_balance_ledger_unit_count_reconciliation_and_all_state_p
                 description: None,
                 active: true,
                 sort_order: 1,
+                label_code: None,
+                label_pattern: None,
             },
         )
         .await
@@ -1892,6 +1912,8 @@ async fn test_inventory_balance_ledger_unit_count_reconciliation_and_all_state_p
                 replacement_value_cents: Some(550000),
                 active: true,
                 attribute_values: vec![],
+                label_code: None,
+                label_pattern: None,
             },
         )
         .await
@@ -1924,6 +1946,8 @@ async fn test_inventory_balance_ledger_unit_count_reconciliation_and_all_state_p
                     return_by: None,
                     usage_hours: None,
                     location_note: None,
+                    batch_id: None,
+                    container_id: None,
                 },
             )
             .await
@@ -1956,6 +1980,7 @@ async fn test_inventory_balance_ledger_unit_count_reconciliation_and_all_state_p
                     invoice_number: None,
                     active: None,
                     status_change_reason: None,
+                    container_id: None,
                 },
             )
             .await
@@ -1990,6 +2015,7 @@ async fn test_inventory_balance_ledger_unit_count_reconciliation_and_all_state_p
                     invoice_number: None,
                     active: None,
                     status_change_reason: Some("Manutenção preventiva".to_string()),
+                    container_id: None,
                 },
             )
             .await
@@ -2027,6 +2053,7 @@ async fn test_inventory_balance_ledger_unit_count_reconciliation_and_all_state_p
                     invoice_number: None,
                     active: None,
                     status_change_reason: Some("Retorno de manutenção".to_string()),
+                    container_id: None,
                 },
             )
             .await
@@ -2068,6 +2095,7 @@ async fn test_inventory_balance_ledger_unit_count_reconciliation_and_all_state_p
                     invoice_number: None,
                     active: None,
                     status_change_reason: Some("Avaria constatada".to_string()),
+                    container_id: None,
                 },
             )
             .await
@@ -2105,6 +2133,7 @@ async fn test_inventory_balance_ledger_unit_count_reconciliation_and_all_state_p
                     invoice_number: None,
                     active: None,
                     status_change_reason: Some("Envio de avariado para conserto".to_string()),
+                    container_id: None,
                 },
             )
             .await
@@ -2146,6 +2175,7 @@ async fn test_inventory_balance_ledger_unit_count_reconciliation_and_all_state_p
                     invoice_number: None,
                     active: None,
                     status_change_reason: Some("Extravio declarado".to_string()),
+                    container_id: None,
                 },
             )
             .await
@@ -2184,6 +2214,7 @@ async fn test_inventory_balance_ledger_unit_count_reconciliation_and_all_state_p
                     invoice_number: None,
                     active: None,
                     status_change_reason: Some("Unidade localizada e recuperada".to_string()),
+                    container_id: None,
                 },
             )
             .await
@@ -2254,6 +2285,7 @@ async fn test_inventory_balance_ledger_unit_count_reconciliation_and_all_state_p
                     invoice_number: None,
                     active: None,
                     status_change_reason: Some("Dano durante evento".to_string()),
+                    container_id: None,
                 },
             )
             .await
@@ -2291,6 +2323,7 @@ async fn test_inventory_balance_ledger_unit_count_reconciliation_and_all_state_p
                     invoice_number: None,
                     active: None,
                     status_change_reason: Some("Item avariado foi perdido em trânsito".to_string()),
+                    container_id: None,
                 },
             )
             .await
@@ -2338,6 +2371,7 @@ async fn test_inventory_balance_ledger_unit_count_reconciliation_and_all_state_p
                     invoice_number: None,
                     active: None,
                     status_change_reason: Some("Dano estrutural grave".to_string()),
+                    container_id: None,
                 },
             )
             .await
@@ -2401,6 +2435,7 @@ async fn test_inventory_balance_ledger_unit_count_reconciliation_and_all_state_p
                     status_change_reason: Some(
                         "Extraviado durante envio para assistência técnica".to_string(),
                     ),
+                    container_id: None,
                 },
             )
             .await
@@ -2448,6 +2483,7 @@ async fn test_inventory_balance_ledger_unit_count_reconciliation_and_all_state_p
                     invoice_number: None,
                     active: None,
                     status_change_reason: Some("Envio para laudo técnico de descarte".to_string()),
+                    container_id: None,
                 },
             )
             .await
@@ -2563,6 +2599,8 @@ async fn test_inventory_balance_ledger_unit_count_reconciliation_and_all_state_p
                     active_only: Some(true),
                     limit: Some(500),
                     cursor: None,
+                    batch_id: None,
+                    container_id: None,
                 },
             )
             .await
@@ -2630,6 +2668,8 @@ async fn test_inventory_balance_ledger_unit_count_reconciliation_and_all_state_p
                 replacement_value_cents: Some(5000),
                 active: true,
                 attribute_values: vec![],
+                label_code: None,
+                label_pattern: None,
             },
         )
         .await
@@ -2795,6 +2835,8 @@ async fn test_inventory_negative_balance_prevention_zero_balance_and_excess_tran
                 description: None,
                 active: true,
                 sort_order: 1,
+                label_code: None,
+                label_pattern: None,
             },
         )
         .await
@@ -2828,6 +2870,8 @@ async fn test_inventory_negative_balance_prevention_zero_balance_and_excess_tran
                 replacement_value_cents: Some(8000),
                 active: true,
                 attribute_values: vec![],
+                label_code: None,
+                label_pattern: None,
             },
         )
         .await
@@ -2952,6 +2996,8 @@ async fn test_inventory_negative_balance_concurrency_race_condition() {
                 description: None,
                 active: true,
                 sort_order: 1,
+                label_code: None,
+                label_pattern: None,
             },
         )
         .await
@@ -2985,6 +3031,8 @@ async fn test_inventory_negative_balance_concurrency_race_condition() {
                 replacement_value_cents: Some(80000),
                 active: true,
                 attribute_values: vec![],
+                label_code: None,
+                label_pattern: None,
             },
         )
         .await
@@ -3101,6 +3149,8 @@ async fn test_inventory_database_trigger_blocks_negative_balance_when_service_by
                 description: None,
                 active: true,
                 sort_order: 1,
+                label_code: None,
+                label_pattern: None,
             },
         )
         .await
@@ -3134,6 +3184,8 @@ async fn test_inventory_database_trigger_blocks_negative_balance_when_service_by
                 replacement_value_cents: Some(35000),
                 active: true,
                 attribute_values: vec![],
+                label_code: None,
+                label_pattern: None,
             },
         )
         .await
@@ -3325,6 +3377,8 @@ async fn test_inventory_financial_redaction_and_json_serialization_all_roles() {
                 description: None,
                 active: true,
                 sort_order: 1,
+                label_code: None,
+                label_pattern: None,
             },
         )
         .await
@@ -3359,6 +3413,8 @@ async fn test_inventory_financial_redaction_and_json_serialization_all_roles() {
                 replacement_value_cents: Some(450000),
                 active: true,
                 attribute_values: vec![],
+                label_code: None,
+                label_pattern: None,
             },
         )
         .await;
@@ -3399,6 +3455,8 @@ async fn test_inventory_financial_redaction_and_json_serialization_all_roles() {
                 replacement_value_cents: Some(450000),
                 active: true,
                 attribute_values: vec![],
+                label_code: None,
+                label_pattern: None,
             },
         )
         .await;
@@ -3439,6 +3497,8 @@ async fn test_inventory_financial_redaction_and_json_serialization_all_roles() {
                 replacement_value_cents: Some(450000),
                 active: true,
                 attribute_values: vec![],
+                label_code: None,
+                label_pattern: None,
             },
         )
         .await
@@ -3561,6 +3621,8 @@ async fn test_inventory_financial_redaction_and_json_serialization_all_roles() {
                 return_by: None,
                 usage_hours: None,
                 location_note: None,
+                batch_id: None,
+                container_id: None,
             },
         )
         .await;
@@ -3592,6 +3654,8 @@ async fn test_inventory_financial_redaction_and_json_serialization_all_roles() {
                 return_by: None,
                 usage_hours: None,
                 location_note: None,
+                batch_id: None,
+                container_id: None,
             },
         )
         .await;
@@ -3623,6 +3687,8 @@ async fn test_inventory_financial_redaction_and_json_serialization_all_roles() {
                 return_by: None,
                 usage_hours: None,
                 location_note: None,
+                batch_id: None,
+                container_id: None,
             },
         )
         .await
@@ -3658,6 +3724,7 @@ async fn test_inventory_financial_redaction_and_json_serialization_all_roles() {
                 invoice_number: None,
                 active: None,
                 status_change_reason: None,
+                container_id: None,
             },
         )
         .await;
@@ -3715,6 +3782,8 @@ async fn test_inventory_financial_redaction_and_json_serialization_all_roles() {
         active_only: Some(true),
         limit: Some(10),
         cursor: None,
+        batch_id: None,
+        container_id: None,
     };
 
     let list_unit_owner = app_state
@@ -3848,6 +3917,7 @@ async fn test_inventory_financial_redaction_and_json_serialization_all_roles() {
                 location_note: None,
                 active: None,
                 status_change_reason: None,
+                container_id: None,
             },
         )
         .await;
@@ -3946,6 +4016,7 @@ async fn test_inventory_financial_redaction_and_json_serialization_all_roles() {
                 location_note: None,
                 active: None,
                 status_change_reason: None,
+                container_id: None,
             },
         )
         .await
@@ -3989,6 +4060,8 @@ async fn test_inventory_tuple_cursor_pagination_and_search_escape() {
                 description: None,
                 active: true,
                 sort_order: 1,
+                label_code: None,
+                label_pattern: None,
             },
         )
         .await
@@ -4022,6 +4095,8 @@ async fn test_inventory_tuple_cursor_pagination_and_search_escape() {
                 replacement_value_cents: Some(250000),
                 active: true,
                 attribute_values: vec![],
+                label_code: None,
+                label_pattern: None,
             },
         )
         .await
@@ -4059,6 +4134,8 @@ async fn test_inventory_tuple_cursor_pagination_and_search_escape() {
                     return_by: None,
                     usage_hours: None,
                     location_note: None,
+                    batch_id: None,
+                    container_id: None,
                 },
             )
             .await
@@ -4084,6 +4161,8 @@ async fn test_inventory_tuple_cursor_pagination_and_search_escape() {
                     active_only: Some(true),
                     limit: Some(5),
                     cursor: cursor.clone(),
+                    batch_id: None,
+                    container_id: None,
                 },
             )
             .await
@@ -4128,6 +4207,8 @@ async fn test_inventory_tuple_cursor_pagination_and_search_escape() {
                 active_only: Some(true),
                 limit: Some(50),
                 cursor: None,
+                batch_id: None,
+                container_id: None,
             },
         )
         .await
@@ -4152,6 +4233,8 @@ async fn test_inventory_tuple_cursor_pagination_and_search_escape() {
                 active_only: Some(true),
                 limit: Some(50),
                 cursor: None,
+                batch_id: None,
+                container_id: None,
             },
         )
         .await
@@ -4177,6 +4260,8 @@ async fn test_inventory_tuple_cursor_pagination_and_search_escape() {
                 active_only: None,
                 limit: None,
                 cursor: None,
+                batch_id: None,
+                container_id: None,
             },
         )
         .await
@@ -4200,6 +4285,8 @@ async fn test_inventory_tuple_cursor_pagination_and_search_escape() {
                 active_only: None,
                 limit: None,
                 cursor: None,
+                batch_id: None,
+                container_id: None,
             },
         )
         .await
@@ -4222,6 +4309,8 @@ async fn test_inventory_tuple_cursor_pagination_and_search_escape() {
                 active_only: None,
                 limit: Some(501),
                 cursor: None,
+                batch_id: None,
+                container_id: None,
             },
         )
         .await
@@ -4405,6 +4494,8 @@ async fn test_inventory_default_warehouse_transactional_guarantees_and_block_rul
                 description: None,
                 active: true,
                 sort_order: 1,
+                label_code: None,
+                label_pattern: None,
             },
         )
         .await
@@ -4438,6 +4529,8 @@ async fn test_inventory_default_warehouse_transactional_guarantees_and_block_rul
                 replacement_value_cents: None,
                 active: true,
                 attribute_values: vec![],
+                label_code: None,
+                label_pattern: None,
             },
         )
         .await
@@ -4482,6 +4575,8 @@ async fn test_inventory_default_warehouse_transactional_guarantees_and_block_rul
                 return_by: None,
                 usage_hours: None,
                 location_note: None,
+                batch_id: None,
+                container_id: None,
             },
         )
         .await
@@ -4526,6 +4621,8 @@ async fn test_inventory_default_warehouse_transactional_guarantees_and_block_rul
                 replacement_value_cents: None,
                 active: true,
                 attribute_values: vec![],
+                label_code: None,
+                label_pattern: None,
             },
         )
         .await
@@ -4631,6 +4728,8 @@ async fn test_inventory_task0_unit_lifecycle_restrictions_and_comprehensive_reco
                 description: None,
                 active: true,
                 sort_order: 1,
+                label_code: None,
+                label_pattern: None,
             },
         )
         .await
@@ -4664,6 +4763,8 @@ async fn test_inventory_task0_unit_lifecycle_restrictions_and_comprehensive_reco
                 replacement_value_cents: Some(200000),
                 active: true,
                 attribute_values: vec![],
+                label_code: None,
+                label_pattern: None,
             },
         )
         .await
@@ -4691,6 +4792,8 @@ async fn test_inventory_task0_unit_lifecycle_restrictions_and_comprehensive_reco
                 return_by: None,
                 usage_hours: None,
                 location_note: None,
+                batch_id: None,
+                container_id: None,
             },
         )
         .await
@@ -4733,6 +4836,7 @@ async fn test_inventory_task0_unit_lifecycle_restrictions_and_comprehensive_reco
                 location_note: None,
                 active: None,
                 status_change_reason: None,
+                container_id: None,
             },
         )
         .await
@@ -4764,6 +4868,8 @@ async fn test_inventory_task0_unit_lifecycle_restrictions_and_comprehensive_reco
                 return_by: None,
                 usage_hours: None,
                 location_note: None,
+                batch_id: None,
+                container_id: None,
             },
         )
         .await
@@ -4792,6 +4898,7 @@ async fn test_inventory_task0_unit_lifecycle_restrictions_and_comprehensive_reco
                 location_note: None,
                 active: None,
                 status_change_reason: Some("Extraviado em evento".to_string()),
+                container_id: None,
             },
         )
         .await
@@ -4821,6 +4928,7 @@ async fn test_inventory_task0_unit_lifecycle_restrictions_and_comprehensive_reco
                 location_note: None,
                 active: None,
                 status_change_reason: None,
+                container_id: None,
             },
         )
         .await
@@ -4854,6 +4962,7 @@ async fn test_inventory_task0_unit_lifecycle_restrictions_and_comprehensive_reco
                 location_note: None,
                 active: None,
                 status_change_reason: Some("Tentativa inválida".to_string()),
+                container_id: None,
             },
         )
         .await
@@ -4887,6 +4996,7 @@ async fn test_inventory_task0_unit_lifecycle_restrictions_and_comprehensive_reco
                 location_note: None,
                 active: None,
                 status_change_reason: None,
+                container_id: None,
             },
         )
         .await
@@ -4920,6 +5030,7 @@ async fn test_inventory_task0_unit_lifecycle_restrictions_and_comprehensive_reco
                 location_note: None,
                 active: None,
                 status_change_reason: Some("Encontrado na caixa de retorno de cabos".to_string()),
+                container_id: None,
             },
         )
         .await
@@ -4954,6 +5065,7 @@ async fn test_inventory_task0_unit_lifecycle_restrictions_and_comprehensive_reco
                 location_note: None,
                 active: None,
                 status_change_reason: None,
+                container_id: None,
             },
         )
         .await
@@ -4984,6 +5096,7 @@ async fn test_inventory_task0_unit_lifecycle_restrictions_and_comprehensive_reco
                 location_note: None,
                 active: None,
                 status_change_reason: Some("Revisão de conectores".to_string()),
+                container_id: None,
             },
         )
         .await
@@ -5012,6 +5125,7 @@ async fn test_inventory_task0_unit_lifecycle_restrictions_and_comprehensive_reco
                 location_note: None,
                 active: None,
                 status_change_reason: None,
+                container_id: None,
             },
         )
         .await
@@ -5042,6 +5156,7 @@ async fn test_inventory_task0_unit_lifecycle_restrictions_and_comprehensive_reco
                 location_note: None,
                 active: None,
                 status_change_reason: Some("Dano constatado".to_string()),
+                container_id: None,
             },
         )
         .await
@@ -5070,6 +5185,7 @@ async fn test_inventory_task0_unit_lifecycle_restrictions_and_comprehensive_reco
                 location_note: None,
                 active: None,
                 status_change_reason: None,
+                container_id: None,
             },
         )
         .await
@@ -5096,6 +5212,8 @@ async fn test_inventory_task0_unit_lifecycle_restrictions_and_comprehensive_reco
                 return_by: None,
                 usage_hours: None,
                 location_note: None,
+                batch_id: None,
+                container_id: None,
             },
         )
         .await
@@ -5174,6 +5292,8 @@ async fn test_inventory_task0_unit_lifecycle_restrictions_and_comprehensive_reco
                     active_only: Some(true),
                     limit: Some(500),
                     cursor: None,
+                    batch_id: None,
+                    container_id: None,
                 },
             )
             .await
@@ -5225,6 +5345,8 @@ async fn test_inventory_task0_record_stock_movement_restricted_to_quantity_model
                 description: None,
                 active: true,
                 sort_order: 1,
+                label_code: None,
+                label_pattern: None,
             },
         )
         .await
@@ -5258,6 +5380,8 @@ async fn test_inventory_task0_record_stock_movement_restricted_to_quantity_model
                 replacement_value_cents: None,
                 active: true,
                 attribute_values: vec![],
+                label_code: None,
+                label_pattern: None,
             },
         )
         .await
@@ -5291,6 +5415,8 @@ async fn test_inventory_task0_record_stock_movement_restricted_to_quantity_model
                 replacement_value_cents: None,
                 active: true,
                 attribute_values: vec![],
+                label_code: None,
+                label_pattern: None,
             },
         )
         .await
@@ -5500,6 +5626,8 @@ async fn test_catalog_task0_sanitize_model_financials_json_serialization_all_rol
                 description: None,
                 active: true,
                 sort_order: 1,
+                label_code: None,
+                label_pattern: None,
             },
         )
         .await
@@ -5533,6 +5661,8 @@ async fn test_catalog_task0_sanitize_model_financials_json_serialization_all_rol
                 replacement_value_cents: Some(4500000), // R$ 45.000,00
                 active: true,
                 attribute_values: vec![],
+                label_code: None,
+                label_pattern: None,
             },
         )
         .await
@@ -5709,6 +5839,8 @@ async fn test_catalog_task0_sanitize_model_financials_json_serialization_all_rol
                 replacement_value_cents: None,
                 active: true,
                 attribute_values: vec![],
+                label_code: None,
+                label_pattern: None,
             },
         )
         .await

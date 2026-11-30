@@ -399,6 +399,8 @@ impl CoreServices {
             name_normalized: normalized,
             description: clean_desc,
             sort_order: input.sort_order,
+            label_code: input.label_code.clone(),
+            label_pattern: input.label_pattern.clone(),
             active: input.active,
             created_at: now.clone(),
             updated_at: now,
@@ -476,6 +478,8 @@ impl CoreServices {
         let sort_order = input.sort_order;
         let active = input.active;
         let expected_updated_at = input.expected_updated_at.clone();
+        let label_code = input.label_code.clone();
+        let label_pattern = input.label_pattern.clone();
 
         let updated = self
             .run_transaction(|stores| {
@@ -487,6 +491,8 @@ impl CoreServices {
                 let clean_desc = clean_desc.clone();
                 let now = now.clone();
                 let expected_updated_at = expected_updated_at.clone();
+                let label_code = label_code.clone();
+                let label_pattern = label_pattern.clone();
                 Box::pin(async move {
                     let all_cats = stores
                         .catalog()
@@ -553,6 +559,8 @@ impl CoreServices {
                         name_normalized: normalized,
                         description: clean_desc,
                         sort_order,
+                        label_code: label_code.clone(),
+                        label_pattern: label_pattern.clone(),
                         active,
                         created_at: existing.created_at,
                         updated_at: now,
@@ -1226,6 +1234,8 @@ impl CoreServices {
                         daily_rate_cents: v.daily_rate_cents,
                         replacement_value_cents: v.replacement_value_cents,
                         cost_price_cents: v.cost_price_cents,
+                        label_code: input.label_code.clone(),
+                        label_pattern: input.label_pattern.clone(),
                         active: input.active,
                         search_text,
                         created_at: now.clone(),
@@ -1549,6 +1559,8 @@ impl CoreServices {
                         daily_rate_cents: v.daily_rate_cents,
                         replacement_value_cents: v.replacement_value_cents,
                         cost_price_cents: v.cost_price_cents,
+                        label_code: input.label_code.clone(),
+                        label_pattern: input.label_pattern.clone(),
                         active: input.active,
                         search_text,
                         created_at: existing.created_at,
@@ -2071,6 +2083,8 @@ impl CoreServices {
                             name_normalized: norm,
                             description: None,
                             sort_order: spec.sort_order,
+                            label_code: None,
+                            label_pattern: None,
                             active: true,
                             created_at: now.clone(),
                             updated_at: now.clone(),

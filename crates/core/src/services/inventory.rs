@@ -3,6 +3,7 @@ use uuid::Uuid;
 
 use crate::domain::catalog::ControlMode;
 use crate::domain::inventory::*;
+use crate::domain::labels::*;
 use crate::domain::permission::{PERM_INVENTORY_MANAGE, PERM_INVENTORY_READ};
 use crate::domain::user::SessionInfo;
 use crate::error::{CoreError, Result};
@@ -550,6 +551,8 @@ impl CoreServices {
                         return_by: inp.return_by.clone(),
                         usage_hours: inp.usage_hours.unwrap_or(0).max(0),
                         location_note: inp.location_note.as_ref().map(|l| l.trim().to_string()),
+                        batch_id: inp.batch_id.clone(),
+                        container_id: inp.container_id.clone(),
                         active: true,
                         created_at: now.clone(),
                         updated_at: now.clone(),
@@ -828,6 +831,24 @@ impl CoreServices {
                     }
                     if let Some(act) = inp.active {
                         updated.active = act;
+                    }
+                    if let Some(ref cid) = inp.container_id {
+                        if cid.trim().is_empty() {
+                            updated.container_id = None;
+                        } else {
+                            let cont = stores
+                                .inventory()
+                                .find_container_by_id(&session.tenant_id, cid)
+                                .await?
+                                .ok_or_else(|| CoreError::NotFound(format!("Contêiner '{cid}' não encontrado.")))?;
+                            if cont.current_warehouse_id != updated.warehouse_id {
+                                return Err(CoreError::Validation(
+                                    "A unidade deve estar no mesmo depósito do contêiner para ser associada."
+                                        .to_string(),
+                                ));
+                            }
+                            updated.container_id = Some(cid.clone());
+                        }
                     }
                     updated.updated_at = now.clone();
 
@@ -1409,6 +1430,1028 @@ impl CoreServices {
 
     pub fn parse_patrimony_number(&self, tag: &str) -> Option<i64> {
         self.patrimony_formatter().parse_patrimony_number(tag)
+    }
+
+    // ==========================================
+    // 6. LOTES DE ENTRADA (Unit Batches)
+    // ==========================================
+
+    pub async fn preview_batch_units(
+        &self,
+        session: &SessionInfo,
+        input: &PreviewBatchUnitsInput,
+    ) -> Result<PreviewBatchResult> {
+        self.check_session_and_permission(session, PERM_INVENTORY_READ)?;
+        if input.quantity <= 0 || input.quantity > 500 {
+            return Err(CoreError::Validation(
+                "A quantidade para pré-visualização deve estar entre 1 e 500.".to_string(),
+            ));
+        }
+
+        let model = self
+            .stores
+            .catalog
+            .find_model_by_id(&session.tenant_id, &input.equipment_model_id)
+            .await?
+            .ok_or_else(|| {
+                CoreError::NotFound("Modelo de equipamento não encontrado.".to_string())
+            })?;
+
+        let category = self
+            .stores
+            .catalog
+            .find_category_by_id(&session.tenant_id, &model.category_id)
+            .await?;
+
+        let raw_pattern = input
+            .custom_label_pattern
+            .as_deref()
+            .or(model.label_pattern.as_deref())
+            .or_else(|| category.as_ref().and_then(|c| c.label_pattern.as_deref()))
+            .unwrap_or(LabelPattern::DEFAULT_PATTERN);
+
+        let parsed_pattern = LabelPattern::parse(raw_pattern)?;
+
+        let cat_fallback = category
+            .as_ref()
+            .map(|c| c.name.chars().take(3).collect::<String>().to_uppercase())
+            .unwrap_or_else(|| "GEN".to_string());
+        let cat_code = category
+            .as_ref()
+            .and_then(|c| c.label_code.as_deref())
+            .unwrap_or(&cat_fallback);
+
+        let model_code = model
+            .label_code
+            .as_deref()
+            .or(model.model_code.as_deref())
+            .or(model.sku.as_deref())
+            .unwrap_or("MOD");
+
+        let current_year = Utc::now()
+            .format("%Y")
+            .to_string()
+            .parse::<i32>()
+            .unwrap_or(2026);
+        let ctx = LabelPatternContext {
+            prefix: Some("EQ"),
+            category_code: Some(cat_code),
+            model_code: Some(model_code),
+            year: Some(current_year),
+        };
+
+        let counter_key = parsed_pattern.resolve_counter_key(&ctx);
+        let current_seq = self
+            .stores
+            .inventory
+            .peek_patrimony_counter(&session.tenant_id, &counter_key)
+            .await?;
+
+        let mut tags = Vec::with_capacity(input.quantity as usize);
+        for i in 1..=input.quantity {
+            let seq = current_seq + i;
+            let tag = parsed_pattern.render(seq, &ctx);
+            tags.push(BatchPreviewItem {
+                sequence_number: seq,
+                patrimony_tag: tag,
+            });
+        }
+
+        Ok(PreviewBatchResult {
+            counter_key,
+            current_seq,
+            resolved_pattern: parsed_pattern.raw,
+            tags,
+        })
+    }
+
+    pub async fn create_unit_batch(
+        &self,
+        session: &SessionInfo,
+        input: &CreateUnitBatchInput,
+    ) -> Result<UnitBatch> {
+        self.check_session_and_permission(session, PERM_INVENTORY_MANAGE)?;
+
+        if input.quantity <= 0 || input.quantity > 500 {
+            return Err(CoreError::Validation(
+                "A quantidade de unidades no lote deve estar entre 1 e 500.".to_string(),
+            ));
+        }
+
+        validate_financial_mutation_permissions(
+            session,
+            input.cost_price_cents,
+            input.supplier_id.as_deref(),
+            input.invoice_number.as_deref(),
+        )?;
+
+        let session_clone = session.clone();
+        let input_clone = input.clone();
+
+        let batch = self
+            .run_transaction(|stores| {
+                let session = session_clone.clone();
+                let inp = input_clone.clone();
+                Box::pin(async move {
+                    let model = stores
+                        .catalog()
+                        .find_model_by_id(&session.tenant_id, &inp.equipment_model_id)
+                        .await?
+                        .ok_or_else(|| CoreError::NotFound("Modelo de equipamento não encontrado.".to_string()))?;
+
+                    if !model.active || model.deleted_at.is_some() {
+                        return Err(CoreError::Validation(
+                            "Modelo de equipamento inválido ou inativo.".to_string(),
+                        ));
+                    }
+                    if model.control_mode != ControlMode::Serialized {
+                        return Err(CoreError::Validation(
+                            "Entrada em lote só é permitida para modelos com controle serializado (unidades físicas).".to_string(),
+                        ));
+                    }
+
+                    let wh = stores
+                        .inventory()
+                        .find_warehouse_by_id(&session.tenant_id, &inp.warehouse_id)
+                        .await?
+                        .ok_or_else(|| CoreError::NotFound(format!("Depósito '{}' não encontrado.", inp.warehouse_id)))?;
+                    if !wh.active || wh.deleted_at.is_some() {
+                        return Err(CoreError::Validation(
+                            "Depósito de destino inválido ou inativo.".to_string(),
+                        ));
+                    }
+
+                    if let Some(ref sid) = inp.supplier_id {
+                        let sup = stores.customers().find_by_id(&session.tenant_id, sid).await?;
+                        let is_sup = sup.as_ref().map(|c| c.customer.is_supplier).unwrap_or(false);
+                        if !is_sup {
+                            return Err(CoreError::NotFound(
+                                "Fornecedor informado não encontrado ou inválido.".to_string(),
+                            ));
+                        }
+                    }
+
+                    if let Some(ref cid) = inp.container_id {
+                        let cont = stores
+                            .inventory()
+                            .find_container_by_id(&session.tenant_id, cid)
+                            .await?
+                            .ok_or_else(|| CoreError::NotFound(format!("Contêiner '{cid}' não encontrado.")))?;
+                        if cont.current_warehouse_id != inp.warehouse_id {
+                            return Err(CoreError::Validation(
+                                "O contêiner informado deve estar no mesmo depósito do lote.".to_string(),
+                            ));
+                        }
+                        let cap = cont.capacity;
+                        let curr_count = stores.inventory().count_container_units(&session.tenant_id, cid).await?;
+                        if curr_count + inp.quantity > cap {
+                            return Err(CoreError::Validation(format!(
+                                "Capacidade do contêiner excedida: capacidade máxima é {cap}, ocupação atual é {curr_count}, tentando adicionar {}.",
+                                inp.quantity
+                            )));
+                        }
+                    }
+
+                    let category = stores
+                        .catalog()
+                        .find_category_by_id(&session.tenant_id, &model.category_id)
+                        .await?;
+
+                    let raw_pattern = inp
+                        .custom_label_pattern
+                        .as_deref()
+                        .or(model.label_pattern.as_deref())
+                        .or_else(|| category.as_ref().and_then(|c| c.label_pattern.as_deref()))
+                        .unwrap_or(LabelPattern::DEFAULT_PATTERN);
+
+                    let parsed_pattern = LabelPattern::parse(raw_pattern)?;
+
+                    let cat_fallback = category
+                        .as_ref()
+                        .map(|c| c.name.chars().take(3).collect::<String>().to_uppercase())
+                        .unwrap_or_else(|| "GEN".to_string());
+                    let cat_code = category
+                        .as_ref()
+                        .and_then(|c| c.label_code.as_deref())
+                        .unwrap_or(&cat_fallback);
+
+                    let model_code = model
+                        .label_code
+                        .as_deref()
+                        .or(model.model_code.as_deref())
+                        .or(model.sku.as_deref())
+                        .unwrap_or("MOD");
+
+                    let current_year = Utc::now().format("%Y").to_string().parse::<i32>().unwrap_or(2026);
+                    let ctx = LabelPatternContext {
+                        prefix: Some("EQ"),
+                        category_code: Some(cat_code),
+                        model_code: Some(model_code),
+                        year: Some(current_year),
+                    };
+
+                    let counter_key = parsed_pattern.resolve_counter_key(&ctx);
+
+                    let (start_seq, end_seq) = stores
+                        .inventory()
+                        .reserve_patrimony_block(&session.tenant_id, &counter_key, inp.quantity)
+                        .await?;
+
+                    let now = Utc::now().to_rfc3339();
+                    let batch_id = Uuid::now_v7().to_string();
+
+                    let batch = UnitBatch {
+                        id: batch_id.clone(),
+                        tenant_id: session.tenant_id.clone(),
+                        equipment_model_id: inp.equipment_model_id.clone(),
+                        supplier_id: inp.supplier_id.clone(),
+                        invoice_number: inp.invoice_number.clone(),
+                        acquisition_date: inp.acquisition_date.clone().or_else(|| Some(now.clone())),
+                        warranty_expires_at: inp.warranty_expires_at.clone(),
+                        cost_price_cents: inp.cost_price_cents,
+                        quantity: inp.quantity,
+                        prefix_applied: raw_pattern.to_string(),
+                        notes: inp.notes.clone(),
+                        created_at: now.clone(),
+                        created_by: session.user_id.clone(),
+                    };
+
+                    stores.inventory().create_unit_batch(&batch).await?;
+
+                    let serials = inp.initial_serial_numbers.unwrap_or_default();
+                    for (idx, seq) in (start_seq..=end_seq).enumerate() {
+                        let tag = parsed_pattern.render(seq, &ctx);
+                        let sn = serials.get(idx).and_then(|s| {
+                            let trimmed = s.trim();
+                            if trimmed.is_empty() { None } else { Some(trimmed.to_string()) }
+                        });
+
+                        let unit = EquipmentUnit {
+                            id: Uuid::now_v7().to_string(),
+                            tenant_id: session.tenant_id.clone(),
+                            equipment_model_id: inp.equipment_model_id.clone(),
+                            warehouse_id: inp.warehouse_id.clone(),
+                            patrimony_tag: tag,
+                            serial_number: sn,
+                            status: UnitStatus::Available,
+                            physical_condition: inp.physical_condition.unwrap_or(PhysicalCondition::New),
+                            notes: inp.notes.clone(),
+                            acquisition_date: Some(now.clone()),
+                            warranty_expires_at: None,
+                            acquisition_cost_cents: inp.cost_price_cents,
+                            supplier_id: inp.supplier_id.clone(),
+                            invoice_number: inp.invoice_number.clone(),
+                            origin: UnitOrigin::Own,
+                            return_by: None,
+                            usage_hours: 0,
+                            location_note: None,
+                            batch_id: Some(batch_id.clone()),
+                            container_id: inp.container_id.clone(),
+                            active: true,
+                            created_at: now.clone(),
+                            updated_at: now.clone(),
+                            deleted_at: None,
+                            created_by: Some(session.user_id.clone()),
+                        };
+
+                        stores.inventory().create_unit(&unit).await?;
+                    }
+
+                    let movement = StockMovement {
+                        id: Uuid::now_v7().to_string(),
+                        tenant_id: session.tenant_id.clone(),
+                        equipment_model_id: inp.equipment_model_id.clone(),
+                        equipment_unit_id: None,
+                        from_warehouse_id: None,
+                        to_warehouse_id: Some(inp.warehouse_id.clone()),
+                        movement_type: StockMovementType::PurchaseIn,
+                        quantity: inp.quantity,
+                        previous_unit_status: None,
+                        new_unit_status: None,
+                        reason: format!("Entrada em lote {} ({})", batch.id, batch.prefix_applied),
+                        reference_id: Some(batch.id.clone()),
+                        performed_by_user_id: session.user_id.clone(),
+                        created_at: now.clone(),
+                    };
+                    stores.inventory().record_stock_movement(&movement).await?;
+
+                    let audit = build_audit_entry(
+                        &session.tenant_id,
+                        Some(&session.user_id),
+                        "unit_batch:create",
+                        "unit_batch",
+                        &batch.id,
+                        &format!(
+                            "Lote '{}' criado com {} unidades do modelo '{}' no depósito '{}'. Faixa patrimonial: {} a {}.",
+                            batch.id,
+                            batch.quantity,
+                            model.name,
+                            wh.name,
+                            start_seq,
+                            end_seq,
+                        ),
+                    );
+                    stores.audit().append(&audit).await?;
+
+                    Ok(batch)
+                })
+            })
+            .await?;
+
+        Ok(batch)
+    }
+
+    pub async fn list_unit_batches(
+        &self,
+        session: &SessionInfo,
+        filter: &UnitBatchFilter,
+    ) -> Result<Vec<UnitBatchDetails>> {
+        self.check_session_and_permission(session, PERM_INVENTORY_READ)?;
+        let mut batches = self
+            .stores
+            .inventory
+            .list_unit_batches(&session.tenant_id, filter)
+            .await?;
+
+        if !session.has_permission(crate::domain::permission::PERM_FINANCE_READ) {
+            for b in &mut batches {
+                b.batch.cost_price_cents = None;
+                b.batch.supplier_id = None;
+                b.batch.invoice_number = None;
+                b.supplier_name = None;
+            }
+        }
+
+        Ok(batches)
+    }
+
+    pub async fn get_unit_batch(
+        &self,
+        session: &SessionInfo,
+        id: &str,
+    ) -> Result<UnitBatchDetails> {
+        self.check_session_and_permission(session, PERM_INVENTORY_READ)?;
+        let filter = UnitBatchFilter {
+            limit: Some(200),
+            ..Default::default()
+        };
+        let list = self
+            .stores
+            .inventory
+            .list_unit_batches(&session.tenant_id, &filter)
+            .await?;
+        let maybe_batch = list.into_iter().find(|b| b.batch.id == id);
+        let mut batch_details = maybe_batch
+            .ok_or_else(|| CoreError::NotFound(format!("Lote '{id}' não encontrado.")))?;
+
+        if !session.has_permission(crate::domain::permission::PERM_FINANCE_READ) {
+            batch_details.batch.cost_price_cents = None;
+            batch_details.batch.supplier_id = None;
+            batch_details.batch.invoice_number = None;
+            batch_details.supplier_name = None;
+        }
+
+        Ok(batch_details)
+    }
+
+    // ==========================================
+    // 7. CONTÊINERES E FLIGHT CASES (Containers)
+    // ==========================================
+
+    pub async fn create_container(
+        &self,
+        session: &SessionInfo,
+        input: &CreateEquipmentContainerInput,
+    ) -> Result<EquipmentContainer> {
+        self.check_session_and_permission(session, PERM_INVENTORY_MANAGE)?;
+        let code = input.code.trim().to_uppercase();
+        let name = input.name.trim().to_string();
+        if code.is_empty() || name.is_empty() {
+            return Err(CoreError::Validation(
+                "Código e nome do contêiner são obrigatórios.".to_string(),
+            ));
+        }
+
+        let wh = self
+            .stores
+            .inventory
+            .find_warehouse_by_id(&session.tenant_id, &input.current_warehouse_id)
+            .await?
+            .ok_or_else(|| {
+                CoreError::NotFound(format!(
+                    "Depósito '{}' não encontrado.",
+                    input.current_warehouse_id
+                ))
+            })?;
+        if !wh.active || wh.deleted_at.is_some() {
+            return Err(CoreError::Validation(
+                "Depósito inválido ou inativo.".to_string(),
+            ));
+        }
+
+        let existing = self
+            .stores
+            .inventory
+            .find_container_by_code(&session.tenant_id, &code)
+            .await?;
+        if existing.is_some() {
+            return Err(CoreError::Conflict(format!(
+                "Já existe um contêiner ativo com o código '{code}'."
+            )));
+        }
+
+        let now = Utc::now().to_rfc3339();
+        let container = EquipmentContainer {
+            id: Uuid::now_v7().to_string(),
+            tenant_id: session.tenant_id.clone(),
+            code,
+            name,
+            container_type: input.container_type,
+            capacity: input.capacity.unwrap_or(1).max(1),
+            current_warehouse_id: input.current_warehouse_id.clone(),
+            notes: input.notes.clone(),
+            active: true,
+            created_at: now.clone(),
+            updated_at: now.clone(),
+            deleted_at: None,
+            created_by: Some(session.user_id.clone()),
+        };
+
+        self.stores.inventory.create_container(&container).await?;
+
+        let audit = build_audit_entry(
+            &session.tenant_id,
+            Some(&session.user_id),
+            "container:create",
+            "container",
+            &container.id,
+            &format!(
+                "Contêiner '{}' ({}) cadastrado no depósito '{}'.",
+                container.name, container.code, wh.name
+            ),
+        );
+        self.stores.audit.append(&audit).await?;
+
+        Ok(container)
+    }
+
+    pub async fn update_container(
+        &self,
+        session: &SessionInfo,
+        id: &str,
+        input: &UpdateEquipmentContainerInput,
+    ) -> Result<EquipmentContainer> {
+        self.check_session_and_permission(session, PERM_INVENTORY_MANAGE)?;
+        let code = input.code.trim().to_uppercase();
+        let name = input.name.trim().to_string();
+        if code.is_empty() || name.is_empty() {
+            return Err(CoreError::Validation(
+                "Código e nome do contêiner são obrigatórios.".to_string(),
+            ));
+        }
+
+        let existing = self
+            .stores
+            .inventory
+            .find_container_by_id(&session.tenant_id, id)
+            .await?
+            .ok_or_else(|| CoreError::NotFound(format!("Contêiner '{id}' não encontrado.")))?;
+
+        if existing.updated_at != input.expected_updated_at {
+            return Err(CoreError::Conflict("O contêiner foi modificado por outro usuário. Recarregue os dados e tente novamente.".to_string()));
+        }
+
+        let now = Utc::now().to_rfc3339();
+        let updated = EquipmentContainer {
+            id: existing.id,
+            tenant_id: existing.tenant_id,
+            code,
+            name,
+            container_type: input.container_type,
+            capacity: input.capacity.unwrap_or(existing.capacity).max(1),
+            current_warehouse_id: input.current_warehouse_id.clone(),
+            notes: input.notes.clone(),
+            active: existing.active,
+            created_at: existing.created_at,
+            updated_at: now,
+            deleted_at: None,
+            created_by: existing.created_by,
+        };
+
+        self.stores.inventory.update_container(&updated).await?;
+
+        let audit = build_audit_entry(
+            &session.tenant_id,
+            Some(&session.user_id),
+            "container:update",
+            "container",
+            &updated.id,
+            &format!(
+                "Contêiner '{}' ({}) atualizado.",
+                updated.name, updated.code
+            ),
+        );
+        self.stores.audit.append(&audit).await?;
+
+        Ok(updated)
+    }
+
+    pub async fn delete_container(&self, session: &SessionInfo, id: &str) -> Result<()> {
+        self.check_session_and_permission(session, PERM_INVENTORY_MANAGE)?;
+        let container = self
+            .stores
+            .inventory
+            .find_container_by_id(&session.tenant_id, id)
+            .await?
+            .ok_or_else(|| CoreError::NotFound(format!("Contêiner '{id}' não encontrado.")))?;
+
+        self.stores
+            .inventory
+            .delete_container(&session.tenant_id, id)
+            .await?;
+
+        let audit = build_audit_entry(
+            &session.tenant_id,
+            Some(&session.user_id),
+            "container:delete",
+            "container",
+            id,
+            &format!(
+                "Contêiner '{}' ({}) excluído.",
+                container.name, container.code
+            ),
+        );
+        self.stores.audit.append(&audit).await?;
+
+        Ok(())
+    }
+
+    pub async fn list_containers(
+        &self,
+        session: &SessionInfo,
+        warehouse_id: Option<&str>,
+    ) -> Result<Vec<EquipmentContainerWithCount>> {
+        self.check_session_and_permission(session, PERM_INVENTORY_READ)?;
+        self.stores
+            .inventory
+            .list_containers(&session.tenant_id, warehouse_id)
+            .await
+    }
+
+    pub async fn get_container(
+        &self,
+        session: &SessionInfo,
+        id: &str,
+    ) -> Result<EquipmentContainer> {
+        self.check_session_and_permission(session, PERM_INVENTORY_READ)?;
+        self.stores
+            .inventory
+            .find_container_by_id(&session.tenant_id, id)
+            .await?
+            .ok_or_else(|| CoreError::NotFound(format!("Contêiner '{id}' não encontrado.")))
+    }
+
+    pub async fn list_container_units(
+        &self,
+        session: &SessionInfo,
+        container_id: &str,
+    ) -> Result<Vec<EquipmentUnit>> {
+        self.check_session_and_permission(session, PERM_INVENTORY_READ)?;
+        let mut units = self
+            .stores
+            .inventory
+            .list_container_units(&session.tenant_id, container_id)
+            .await?;
+        for u in &mut units {
+            sanitize_unit_financials(u, session);
+        }
+        Ok(units)
+    }
+
+    pub async fn transfer_container(
+        &self,
+        session: &SessionInfo,
+        input: &TransferContainerInput,
+    ) -> Result<EquipmentContainer> {
+        self.check_session_and_permission(session, PERM_INVENTORY_MANAGE)?;
+
+        let session_clone = session.clone();
+        let input_clone = input.clone();
+
+        let updated_container = self
+            .run_transaction(|stores| {
+                let session = session_clone.clone();
+                let inp = input_clone.clone();
+                Box::pin(async move {
+                    let container = stores
+                        .inventory()
+                        .find_container_by_id(&session.tenant_id, &inp.container_id)
+                        .await?
+                        .ok_or_else(|| CoreError::NotFound(format!("Contêiner '{}' não encontrado.", inp.container_id)))?;
+
+                    let origin_wh_id = container.current_warehouse_id.clone();
+                    if origin_wh_id == inp.destination_warehouse_id {
+                        return Err(CoreError::Validation(
+                            "O depósito de destino deve ser diferente do depósito de origem do contêiner.".to_string(),
+                        ));
+                    }
+
+                    let dest_wh = stores
+                        .inventory()
+                        .find_warehouse_by_id(&session.tenant_id, &inp.destination_warehouse_id)
+                        .await?
+                        .ok_or_else(|| CoreError::NotFound("Depósito de destino não encontrado.".to_string()))?;
+                    if !dest_wh.active || dest_wh.deleted_at.is_some() {
+                        return Err(CoreError::Validation("Depósito de destino inválido ou inativo.".to_string()));
+                    }
+
+                    let units = stores
+                        .inventory()
+                        .list_container_units(&session.tenant_id, &container.id)
+                        .await?;
+
+                    for u in &units {
+                        if u.status == UnitStatus::Decommissioned || u.status == UnitStatus::Lost {
+                            return Err(CoreError::Validation(format!(
+                                "Unidade '{}' possui status '{:?}' e não pode ser transferida junto com o contêiner.",
+                                u.patrimony_tag, u.status
+                            )));
+                        }
+                    }
+
+                    let now = Utc::now().to_rfc3339();
+                    let reason_str = inp.reason.unwrap_or_else(|| {
+                        format!("Transferência do contêiner {} ({})", container.name, container.code)
+                    });
+
+                    let mut movements = Vec::with_capacity(units.len());
+                    for u in &units {
+                        movements.push(StockMovement {
+                            id: Uuid::now_v7().to_string(),
+                            tenant_id: session.tenant_id.clone(),
+                            equipment_model_id: u.equipment_model_id.clone(),
+                            equipment_unit_id: Some(u.id.clone()),
+                            from_warehouse_id: Some(origin_wh_id.clone()),
+                            to_warehouse_id: Some(dest_wh.id.clone()),
+                            movement_type: StockMovementType::TransferOut,
+                            quantity: 1,
+                            previous_unit_status: Some(u.status),
+                            new_unit_status: Some(u.status),
+                            reason: reason_str.clone(),
+                            reference_id: Some(container.id.clone()),
+                            performed_by_user_id: session.user_id.clone(),
+                            created_at: now.clone(),
+                        });
+                    }
+
+                    stores
+                        .inventory()
+                        .transfer_container_and_units(
+                            &session.tenant_id,
+                            &container.id,
+                            &dest_wh.id,
+                            &movements,
+                        )
+                        .await?;
+
+                    let audit = build_audit_entry(
+                        &session.tenant_id,
+                        Some(&session.user_id),
+                        "container:transfer",
+                        "container",
+                        &container.id,
+                        &format!(
+                            "Contêiner '{}' ({}) e suas {} unidades transferidos para o depósito '{}'.",
+                            container.name,
+                            container.code,
+                            units.len(),
+                            dest_wh.name
+                        ),
+                    );
+                    stores.audit().append(&audit).await?;
+
+                    let mut updated = container;
+                    updated.current_warehouse_id = dest_wh.id;
+                    updated.updated_at = now;
+                    Ok(updated)
+                })
+            })
+            .await?;
+
+        Ok(updated_container)
+    }
+
+    pub async fn assign_unit_to_container(
+        &self,
+        session: &SessionInfo,
+        input: &AssignUnitToContainerInput,
+    ) -> Result<()> {
+        self.check_session_and_permission(session, PERM_INVENTORY_MANAGE)?;
+
+        let unit = self
+            .stores
+            .inventory
+            .find_unit_by_id(&session.tenant_id, &input.unit_id)
+            .await?
+            .ok_or_else(|| {
+                CoreError::NotFound(format!("Unidade '{}' não encontrada.", input.unit_id))
+            })?;
+
+        if let Some(ref cid) = input.container_id {
+            let container = self
+                .stores
+                .inventory
+                .find_container_by_id(&session.tenant_id, cid)
+                .await?
+                .ok_or_else(|| CoreError::NotFound(format!("Contêiner '{cid}' não encontrado.")))?;
+
+            if container.current_warehouse_id != unit.warehouse_id {
+                return Err(CoreError::Validation(
+                    "A unidade deve estar no mesmo depósito do contêiner para ser empacotada."
+                        .to_string(),
+                ));
+            }
+
+            let current_count = self
+                .stores
+                .inventory
+                .count_container_units(&session.tenant_id, cid)
+                .await?;
+            if current_count >= container.capacity {
+                return Err(CoreError::Validation(format!(
+                    "Contêiner atingiu sua capacidade máxima ({} unidades).",
+                    container.capacity
+                )));
+            }
+        }
+
+        self.stores
+            .inventory
+            .set_unit_container(
+                &session.tenant_id,
+                &input.unit_id,
+                input.container_id.as_deref(),
+            )
+            .await?;
+
+        let audit = build_audit_entry(
+            &session.tenant_id,
+            Some(&session.user_id),
+            "container:assign_unit",
+            "equipment_unit",
+            &input.unit_id,
+            &format!(
+                "Unidade '{}' {} contêiner.",
+                unit.patrimony_tag,
+                if input.container_id.is_some() {
+                    "associada ao"
+                } else {
+                    "removida do"
+                }
+            ),
+        );
+        self.stores.audit.append(&audit).await?;
+
+        Ok(())
+    }
+
+    // ==========================================
+    // 8. MODELOS DE ETIQUETAS (Label Templates)
+    // ==========================================
+
+    pub async fn create_label_template(
+        &self,
+        session: &SessionInfo,
+        input: &CreateLabelTemplateInput,
+    ) -> Result<LabelTemplate> {
+        self.check_session_and_permission(session, PERM_INVENTORY_MANAGE)?;
+        let name = input.name.trim().to_string();
+        if name.is_empty() {
+            return Err(CoreError::Validation(
+                "Nome do modelo de etiqueta é obrigatório.".to_string(),
+            ));
+        }
+
+        let now = Utc::now().to_rfc3339();
+        let template = LabelTemplate {
+            id: Uuid::now_v7().to_string(),
+            tenant_id: session.tenant_id.clone(),
+            name,
+            description: input.description.clone(),
+            media_type: input.media_type,
+            width_mm: input.width_mm,
+            height_mm: input.height_mm,
+            columns: input.columns.unwrap_or(1).max(1),
+            rows: input.rows.unwrap_or(1).max(1),
+            horizontal_pitch_mm: input.horizontal_pitch_mm,
+            vertical_pitch_mm: input.vertical_pitch_mm,
+            top_margin_mm: input.top_margin_mm.unwrap_or(0.0),
+            left_margin_mm: input.left_margin_mm.unwrap_or(0.0),
+            include_barcode: input.include_barcode.unwrap_or(true),
+            barcode_type: input.barcode_type.unwrap_or(BarcodeType::Code128),
+            include_qr: input.include_qr.unwrap_or(true),
+            include_logo: input.include_logo.unwrap_or(false),
+            include_model_name: input.include_model_name.unwrap_or(true),
+            include_serial_number: input.include_serial_number.unwrap_or(true),
+            custom_css: input.custom_css.clone(),
+            is_default: input.is_default.unwrap_or(false),
+            active: true,
+            created_at: now.clone(),
+            updated_at: now.clone(),
+            deleted_at: None,
+        };
+
+        self.stores
+            .inventory
+            .create_label_template(&template)
+            .await?;
+
+        let audit = build_audit_entry(
+            &session.tenant_id,
+            Some(&session.user_id),
+            "label_template:create",
+            "label_template",
+            &template.id,
+            &format!("Modelo de etiqueta '{}' criado.", template.name),
+        );
+        self.stores.audit.append(&audit).await?;
+
+        Ok(template)
+    }
+
+    pub async fn update_label_template(
+        &self,
+        session: &SessionInfo,
+        id: &str,
+        input: &UpdateLabelTemplateInput,
+    ) -> Result<LabelTemplate> {
+        self.check_session_and_permission(session, PERM_INVENTORY_MANAGE)?;
+        let existing = self
+            .stores
+            .inventory
+            .find_label_template_by_id(&session.tenant_id, id)
+            .await?
+            .ok_or_else(|| {
+                CoreError::NotFound(format!("Modelo de etiqueta '{id}' não encontrado."))
+            })?;
+
+        if existing.updated_at != input.expected_updated_at {
+            return Err(CoreError::Conflict("O modelo de etiqueta foi alterado por outro usuário. Recarregue os dados e tente novamente.".to_string()));
+        }
+
+        let now = Utc::now().to_rfc3339();
+        let updated = LabelTemplate {
+            id: existing.id,
+            tenant_id: existing.tenant_id,
+            name: input.name.trim().to_string(),
+            description: input.description.clone().or(existing.description),
+            media_type: input.media_type,
+            width_mm: input.width_mm,
+            height_mm: input.height_mm,
+            columns: input.columns.unwrap_or(existing.columns).max(1),
+            rows: input.rows.unwrap_or(existing.rows).max(1),
+            horizontal_pitch_mm: input.horizontal_pitch_mm.or(existing.horizontal_pitch_mm),
+            vertical_pitch_mm: input.vertical_pitch_mm.or(existing.vertical_pitch_mm),
+            top_margin_mm: input.top_margin_mm.unwrap_or(existing.top_margin_mm),
+            left_margin_mm: input.left_margin_mm.unwrap_or(existing.left_margin_mm),
+            include_barcode: input.include_barcode.unwrap_or(existing.include_barcode),
+            barcode_type: input.barcode_type.unwrap_or(existing.barcode_type),
+            include_qr: input.include_qr.unwrap_or(existing.include_qr),
+            include_logo: input.include_logo.unwrap_or(existing.include_logo),
+            include_model_name: input
+                .include_model_name
+                .unwrap_or(existing.include_model_name),
+            include_serial_number: input
+                .include_serial_number
+                .unwrap_or(existing.include_serial_number),
+            custom_css: input.custom_css.clone().or(existing.custom_css),
+            is_default: input.is_default.unwrap_or(existing.is_default),
+            active: existing.active,
+            created_at: existing.created_at,
+            updated_at: now,
+            deleted_at: None,
+        };
+
+        self.stores
+            .inventory
+            .update_label_template(&updated)
+            .await?;
+
+        let audit = build_audit_entry(
+            &session.tenant_id,
+            Some(&session.user_id),
+            "label_template:update",
+            "label_template",
+            &updated.id,
+            &format!("Modelo de etiqueta '{}' atualizado.", updated.name),
+        );
+        self.stores.audit.append(&audit).await?;
+
+        Ok(updated)
+    }
+
+    pub async fn delete_label_template(&self, session: &SessionInfo, id: &str) -> Result<()> {
+        self.check_session_and_permission(session, PERM_INVENTORY_MANAGE)?;
+        let template = self
+            .stores
+            .inventory
+            .find_label_template_by_id(&session.tenant_id, id)
+            .await?
+            .ok_or_else(|| {
+                CoreError::NotFound(format!("Modelo de etiqueta '{id}' não encontrado."))
+            })?;
+
+        self.stores
+            .inventory
+            .delete_label_template(&session.tenant_id, id)
+            .await?;
+
+        let audit = build_audit_entry(
+            &session.tenant_id,
+            Some(&session.user_id),
+            "label_template:delete",
+            "label_template",
+            id,
+            &format!("Modelo de etiqueta '{}' excluído.", template.name),
+        );
+        self.stores.audit.append(&audit).await?;
+
+        Ok(())
+    }
+
+    pub async fn list_label_templates(&self, session: &SessionInfo) -> Result<Vec<LabelTemplate>> {
+        self.check_session_and_permission(session, PERM_INVENTORY_READ)?;
+        self.stores
+            .inventory
+            .list_label_templates(&session.tenant_id)
+            .await
+    }
+
+    pub async fn get_default_label_template(
+        &self,
+        session: &SessionInfo,
+    ) -> Result<Option<LabelTemplate>> {
+        self.check_session_and_permission(session, PERM_INVENTORY_READ)?;
+        self.stores
+            .inventory
+            .get_default_label_template(&session.tenant_id)
+            .await
+    }
+
+    // ==========================================
+    // 9. LOGS DE IMPRESSÃO (Label Print Logs)
+    // ==========================================
+
+    pub async fn record_label_print_log(
+        &self,
+        session: &SessionInfo,
+        input: &RecordLabelPrintLogInput,
+    ) -> Result<LabelPrintLog> {
+        self.check_session_and_permission(session, PERM_INVENTORY_MANAGE)?;
+        if input.total_printed <= 0 {
+            return Err(CoreError::Validation(
+                "A contagem de etiquetas impressas deve ser maior que zero.".to_string(),
+            ));
+        }
+
+        let now = Utc::now().to_rfc3339();
+        let log = LabelPrintLog {
+            id: Uuid::now_v7().to_string(),
+            tenant_id: session.tenant_id.clone(),
+            template_id: input.template_id.clone(),
+            unit_ids_json: serde_json::to_string(&input.unit_ids)
+                .unwrap_or_else(|_| "[]".to_string()),
+            batch_id: input.batch_id.clone(),
+            total_printed: input.total_printed,
+            printed_by: session.user_id.clone(),
+            printed_at: now,
+        };
+
+        self.stores.inventory.record_label_print_log(&log).await?;
+
+        let audit = build_audit_entry(
+            &session.tenant_id,
+            Some(&session.user_id),
+            "label_print:log",
+            "label_print_log",
+            &log.id,
+            &format!("Impressão de {} etiqueta(s) registrada.", log.total_printed),
+        );
+        self.stores.audit.append(&audit).await?;
+
+        Ok(log)
+    }
+
+    pub async fn list_label_print_logs(
+        &self,
+        session: &SessionInfo,
+        limit: usize,
+    ) -> Result<Vec<LabelPrintLog>> {
+        self.check_session_and_permission(session, PERM_INVENTORY_READ)?;
+        self.stores
+            .inventory
+            .list_label_print_logs(&session.tenant_id, limit)
+            .await
     }
 }
 
