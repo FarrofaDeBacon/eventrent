@@ -8037,15 +8037,12 @@ mod tests {
                 &session,
                 &RecordStockMovementInput {
                     equipment_model_id: model_id.to_string(),
-                    equipment_unit_id: None,
                     from_warehouse_id: None,
                     to_warehouse_id: Some(default_wh.id.clone()),
                     movement_type: StockMovementType::PurchaseIn,
                     quantity: 10,
                     reason: "Compra de lote inicial de cabos".to_string(),
                     reference_id: None,
-                    previous_unit_status: None,
-                    new_unit_status: None,
                 },
             )
             .await
@@ -8057,15 +8054,12 @@ mod tests {
                 &session,
                 &RecordStockMovementInput {
                     equipment_model_id: model_id.to_string(),
-                    equipment_unit_id: None,
                     from_warehouse_id: Some(default_wh.id.clone()),
                     to_warehouse_id: None,
                     movement_type: StockMovementType::LossOut,
                     quantity: 9,
                     reason: "Baixa de 9 cabos para descarte".to_string(),
                     reference_id: None,
-                    previous_unit_status: None,
-                    new_unit_status: None,
                 },
             )
             .await
@@ -8091,15 +8085,12 @@ mod tests {
                         &sess,
                         &RecordStockMovementInput {
                             equipment_model_id: model_id.to_string(),
-                            equipment_unit_id: None,
                             from_warehouse_id: Some(wh),
                             to_warehouse_id: None,
                             movement_type: StockMovementType::LossOut,
                             quantity: 1,
                             reason: "Saída Concorrente 1 do último item".to_string(),
                             reference_id: None,
-                            previous_unit_status: None,
-                            new_unit_status: None,
                         },
                     )
                     .await
@@ -8114,15 +8105,12 @@ mod tests {
                         &sess,
                         &RecordStockMovementInput {
                             equipment_model_id: model_id.to_string(),
-                            equipment_unit_id: None,
                             from_warehouse_id: Some(wh),
                             to_warehouse_id: None,
                             movement_type: StockMovementType::LossOut,
                             quantity: 1,
                             reason: "Saída Concorrente 2 do último item".to_string(),
                             reference_id: None,
-                            previous_unit_status: None,
-                            new_unit_status: None,
                         },
                     )
                     .await
@@ -8743,15 +8731,12 @@ mod tests {
                 &session,
                 &RecordStockMovementInput {
                     equipment_model_id: model_b.model.id.clone(),
-                    equipment_unit_id: None,
                     from_warehouse_id: None,
                     to_warehouse_id: Some(default_wh.id.clone()),
                     movement_type: StockMovementType::PurchaseIn,
                     quantity: 100,
                     reason: "Compra de 100 abraçadeiras".to_string(),
                     reference_id: None,
-                    previous_unit_status: None,
-                    new_unit_status: None,
                 },
             )
             .await

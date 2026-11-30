@@ -1217,9 +1217,9 @@ impl CoreServices {
             input.from_warehouse_id.as_deref(),
             input.to_warehouse_id.as_deref(),
             input.movement_type,
-            input.equipment_unit_id.as_deref(),
-            input.previous_unit_status,
-            input.new_unit_status,
+            None,
+            None,
+            None,
         )?;
 
         let session_clone = session.clone();
@@ -1244,29 +1244,10 @@ impl CoreServices {
                     ));
                 }
 
-                // R2: Validação de compatibilidade de control_mode
-                if let Some(ref uid) = inp.equipment_unit_id {
-                    if model.control_mode != ControlMode::Serialized {
-                        return Err(CoreError::Validation(
-                            "Movimentações com unidade física informada exigem modelo serializado."
-                                .to_string(),
-                        ));
-                    }
-                    let unit = stores
-                        .inventory()
-                        .find_unit_by_id(&session.tenant_id, uid)
-                        .await?
-                        .ok_or_else(|| {
-                            CoreError::NotFound("Unidade física não encontrada.".to_string())
-                        })?;
-                    if unit.equipment_model_id != model.id {
-                        return Err(CoreError::Validation(
-                            "A unidade informada não pertence ao modelo especificado.".to_string(),
-                        ));
-                    }
-                } else if model.control_mode == ControlMode::Serialized {
+                // 0.2: record_stock_movement manual só para modelos quantity (erro claro para serialized: "use as operações da unidade")
+                if model.control_mode == ControlMode::Serialized {
                     return Err(CoreError::Validation(
-                        "Modelos serializados exigem a identificação da unidade física em suas movimentações."
+                        "Movimentações manuais são permitidas apenas para modelos de controle por quantidade (quantity). Para modelos serializados, use as operações da unidade."
                             .to_string(),
                     ));
                 }
@@ -1307,8 +1288,8 @@ impl CoreServices {
                     inp.quantity,
                     inp.from_warehouse_id.is_some(),
                     inp.to_warehouse_id.is_some(),
-                    inp.previous_unit_status,
-                    inp.new_unit_status,
+                    None,
+                    None,
                 );
 
                 if let Some(ref from_wh) = inp.from_warehouse_id {
@@ -1349,13 +1330,13 @@ impl CoreServices {
                     id: Uuid::now_v7().to_string(),
                     tenant_id: session.tenant_id.clone(),
                     equipment_model_id: inp.equipment_model_id.clone(),
-                    equipment_unit_id: inp.equipment_unit_id.clone(),
+                    equipment_unit_id: None,
                     from_warehouse_id: inp.from_warehouse_id.clone(),
                     to_warehouse_id: inp.to_warehouse_id.clone(),
                     movement_type: inp.movement_type,
                     quantity: inp.quantity,
-                    previous_unit_status: inp.previous_unit_status,
-                    new_unit_status: inp.new_unit_status,
+                    previous_unit_status: None,
+                    new_unit_status: None,
                     reason: inp.reason.trim().to_string(),
                     reference_id: inp.reference_id.clone(),
                     performed_by_user_id: session.user_id.clone(),

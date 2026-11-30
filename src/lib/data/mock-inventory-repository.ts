@@ -212,7 +212,9 @@ export class MockInventoryRepository implements InventoryRepository {
     };
     this.units.push(unit);
 
-    await this.recordStockMovement({
+    const mov: StockMovement = {
+      id: `mov_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+      tenant_id: "tenant_default",
       equipment_model_id: unit.equipment_model_id,
       equipment_unit_id: unit.id,
       from_warehouse_id: null,
@@ -221,7 +223,31 @@ export class MockInventoryRepository implements InventoryRepository {
       quantity: 1,
       reason: `Tombamento patrimonial ${patrimony_tag}`,
       reference_id: null,
-    });
+      performed_by_user_id: "usr_mock",
+      created_at: now,
+    };
+    this.movements.push(mov);
+
+    let toBal = this.balances.find(
+      (b) =>
+        b.warehouse_id === whId &&
+        b.equipment_model_id === unit.equipment_model_id,
+    );
+    if (!toBal) {
+      toBal = {
+        id: `sb_${Date.now()}_${Math.random()}`,
+        tenant_id: "tenant_default",
+        warehouse_id: whId,
+        equipment_model_id: unit.equipment_model_id,
+        quantity_on_hand: 0,
+        quantity_maintenance: 0,
+        min_quantity: 0,
+        updated_at: now,
+      };
+      this.balances.push(toBal);
+    }
+    toBal.quantity_on_hand += 1;
+    toBal.updated_at = now;
 
     return { ...unit };
   }
@@ -335,7 +361,7 @@ export class MockInventoryRepository implements InventoryRepository {
       id: `mov_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
       tenant_id: "tenant_default",
       equipment_model_id: input.equipment_model_id,
-      equipment_unit_id: input.equipment_unit_id ?? null,
+      equipment_unit_id: null,
       from_warehouse_id: input.from_warehouse_id ?? null,
       to_warehouse_id: input.to_warehouse_id ?? null,
       movement_type: input.movement_type,

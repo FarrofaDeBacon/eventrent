@@ -1305,15 +1305,12 @@ async fn test_inventory_permissions_enforced_at_core_level_and_financial_masking
 
     let mov_inp = eventrent_core::domain::inventory::RecordStockMovementInput {
         equipment_model_id: model.model.id.clone(),
-        equipment_unit_id: Some(unit.id.clone()),
         from_warehouse_id: Some(wh_created.id.clone()),
         to_warehouse_id: None,
         movement_type: eventrent_core::domain::inventory::StockMovementType::LossOut,
         quantity: 1,
         reason: "Perda declarada por técnico".to_string(),
         reference_id: None,
-        previous_unit_status: None,
-        new_unit_status: None,
     };
     assert!(
         matches!(
@@ -1720,15 +1717,12 @@ async fn test_inventory_audit_log_transactional_and_financial_free() {
 
     let mov_input = eventrent_core::domain::inventory::RecordStockMovementInput {
         equipment_model_id: bulk_model.model.id.clone(),
-        equipment_unit_id: None,
         from_warehouse_id: None,
         to_warehouse_id: Some(wh_b.id.clone()),
         movement_type: eventrent_core::domain::inventory::StockMovementType::PurchaseIn,
         quantity: 5,
         reason: "Entrada avulsa para auditoria".to_string(),
         reference_id: None,
-        previous_unit_status: None,
-        new_unit_status: None,
     };
     app_state
         .services
@@ -2648,15 +2642,12 @@ async fn test_inventory_balance_ledger_unit_count_reconciliation_and_all_state_p
             &owner_session,
             &eventrent_core::domain::inventory::RecordStockMovementInput {
                 equipment_model_id: bulk_model.model.id.clone(),
-                equipment_unit_id: None,
                 from_warehouse_id: None,
                 to_warehouse_id: Some(wh_matriz.id.clone()),
                 movement_type: eventrent_core::domain::inventory::StockMovementType::PurchaseIn,
                 quantity: 100,
                 reason: "Compra inicial de cabos DMX".to_string(),
                 reference_id: None,
-                previous_unit_status: None,
-                new_unit_status: None,
             },
         )
         .await
@@ -2669,15 +2660,12 @@ async fn test_inventory_balance_ledger_unit_count_reconciliation_and_all_state_p
             &owner_session,
             &eventrent_core::domain::inventory::RecordStockMovementInput {
                 equipment_model_id: bulk_model.model.id.clone(),
-                equipment_unit_id: None,
                 from_warehouse_id: Some(wh_matriz.id.clone()),
                 to_warehouse_id: Some(wh_filial.id.clone()),
                 movement_type: eventrent_core::domain::inventory::StockMovementType::TransferOut,
                 quantity: 35,
                 reason: "Transferência de lote para filial".to_string(),
                 reference_id: None,
-                previous_unit_status: None,
-                new_unit_status: None,
             },
         )
         .await
@@ -2690,15 +2678,12 @@ async fn test_inventory_balance_ledger_unit_count_reconciliation_and_all_state_p
             &owner_session,
             &eventrent_core::domain::inventory::RecordStockMovementInput {
                 equipment_model_id: bulk_model.model.id.clone(),
-                equipment_unit_id: None,
                 from_warehouse_id: None,
                 to_warehouse_id: Some(wh_filial.id.clone()),
                 movement_type: eventrent_core::domain::inventory::StockMovementType::AdjustmentIn,
                 quantity: 10,
                 reason: "Ajuste de contagem periódica na filial".to_string(),
                 reference_id: None,
-                previous_unit_status: None,
-                new_unit_status: None,
             },
         )
         .await
@@ -2711,15 +2696,12 @@ async fn test_inventory_balance_ledger_unit_count_reconciliation_and_all_state_p
             &owner_session,
             &eventrent_core::domain::inventory::RecordStockMovementInput {
                 equipment_model_id: bulk_model.model.id.clone(),
-                equipment_unit_id: None,
                 from_warehouse_id: Some(wh_matriz.id.clone()),
                 to_warehouse_id: None,
                 movement_type: eventrent_core::domain::inventory::StockMovementType::LossOut,
                 quantity: 5,
                 reason: "Cabos rompidos descartados".to_string(),
                 reference_id: None,
-                previous_unit_status: None,
-                new_unit_status: None,
             },
         )
         .await
@@ -2858,15 +2840,12 @@ async fn test_inventory_negative_balance_prevention_zero_balance_and_excess_tran
             &owner_session,
             &eventrent_core::domain::inventory::RecordStockMovementInput {
                 equipment_model_id: model.model.id.clone(),
-                equipment_unit_id: None,
                 from_warehouse_id: Some(wh.id.clone()),
                 to_warehouse_id: None,
                 movement_type: eventrent_core::domain::inventory::StockMovementType::LossOut,
                 quantity: 1,
                 reason: "Tentativa de perda com saldo zero".to_string(),
                 reference_id: None,
-                previous_unit_status: None,
-                new_unit_status: None,
             },
         )
         .await
@@ -2885,15 +2864,12 @@ async fn test_inventory_negative_balance_prevention_zero_balance_and_excess_tran
             &owner_session,
             &eventrent_core::domain::inventory::RecordStockMovementInput {
                 equipment_model_id: model.model.id.clone(),
-                equipment_unit_id: None,
                 from_warehouse_id: None,
                 to_warehouse_id: Some(wh.id.clone()),
                 movement_type: eventrent_core::domain::inventory::StockMovementType::PurchaseIn,
                 quantity: 5,
                 reason: "Entrada inicial de 5 cabos".to_string(),
                 reference_id: None,
-                previous_unit_status: None,
-                new_unit_status: None,
             },
         )
         .await
@@ -2925,15 +2901,12 @@ async fn test_inventory_negative_balance_prevention_zero_balance_and_excess_tran
             &owner_session,
             &eventrent_core::domain::inventory::RecordStockMovementInput {
                 equipment_model_id: model.model.id.clone(),
-                equipment_unit_id: None,
                 from_warehouse_id: Some(wh.id.clone()),
                 to_warehouse_id: Some(wh2.id.clone()),
                 movement_type: eventrent_core::domain::inventory::StockMovementType::TransferOut,
                 quantity: 10,
                 reason: "Tentativa de transferência acima do saldo disponível".to_string(),
                 reference_id: None,
-                previous_unit_status: None,
-                new_unit_status: None,
             },
         )
         .await
@@ -3024,15 +2997,12 @@ async fn test_inventory_negative_balance_concurrency_race_condition() {
             &owner_session,
             &eventrent_core::domain::inventory::RecordStockMovementInput {
                 equipment_model_id: model.model.id.clone(),
-                equipment_unit_id: None,
                 from_warehouse_id: None,
                 to_warehouse_id: Some(wh.id.clone()),
                 movement_type: eventrent_core::domain::inventory::StockMovementType::PurchaseIn,
                 quantity: 1,
                 reason: "Entrada de 1 único item para teste de corrida".to_string(),
                 reference_id: None,
-                previous_unit_status: None,
-                new_unit_status: None,
             },
         )
         .await
@@ -3041,28 +3011,22 @@ async fn test_inventory_negative_balance_concurrency_race_condition() {
     // Duas saídas concorrentes do último item via tokio::join!
     let mov1 = eventrent_core::domain::inventory::RecordStockMovementInput {
         equipment_model_id: model.model.id.clone(),
-        equipment_unit_id: None,
         from_warehouse_id: Some(wh.id.clone()),
         to_warehouse_id: None,
         movement_type: eventrent_core::domain::inventory::StockMovementType::LossOut,
         quantity: 1,
         reason: "Saída concorrente 1".to_string(),
         reference_id: None,
-        previous_unit_status: None,
-        new_unit_status: None,
     };
 
     let mov2 = eventrent_core::domain::inventory::RecordStockMovementInput {
         equipment_model_id: model.model.id.clone(),
-        equipment_unit_id: None,
         from_warehouse_id: Some(wh.id.clone()),
         to_warehouse_id: None,
         movement_type: eventrent_core::domain::inventory::StockMovementType::LossOut,
         quantity: 1,
         reason: "Saída concorrente 2".to_string(),
         reference_id: None,
-        previous_unit_status: None,
-        new_unit_status: None,
     };
 
     let (res1, res2) = tokio::join!(
@@ -4592,13 +4556,10 @@ async fn test_inventory_default_warehouse_transactional_guarantees_and_block_rul
             &owner_session,
             &eventrent_core::domain::inventory::RecordStockMovementInput {
                 equipment_model_id: model_bulk.model.id.clone(),
-                equipment_unit_id: None,
                 from_warehouse_id: None,
                 to_warehouse_id: Some(wh_d.id.clone()),
                 movement_type: eventrent_core::domain::inventory::StockMovementType::PurchaseIn,
                 quantity: 10,
-                previous_unit_status: None,
-                new_unit_status: None,
                 reason: "Entrada de estoque bulk".to_string(),
                 reference_id: None,
             },
@@ -5248,4 +5209,166 @@ async fn test_inventory_task0_unit_lifecycle_restrictions_and_comprehensive_reco
             wh.code
         );
     }
+}
+
+#[tokio::test]
+async fn test_inventory_task0_record_stock_movement_restricted_to_quantity_models() {
+    let (app_state, _guard, _tenant_id, owner_session, _db_path) = setup_real_app_state().await;
+
+    let cat = app_state
+        .services
+        .create_category(
+            &owner_session,
+            &eventrent_core::domain::catalog::CreateCategoryInput {
+                name: "Iluminação Robótica".to_string(),
+                parent_id: None,
+                description: None,
+                active: true,
+                sort_order: 1,
+            },
+        )
+        .await
+        .unwrap();
+
+    let serial_model = app_state
+        .services
+        .create_equipment_model(
+            &owner_session,
+            &eventrent_core::CreateEquipmentModelInput {
+                category_id: cat.id.clone(),
+                brand_id: None,
+                name: "Moving Light 7R Serializado".to_string(),
+                model_code: Some("MV-7R".to_string()),
+                sku: None,
+                ean: None,
+                ncm: None,
+                description: None,
+                control_mode: eventrent_core::ControlMode::Serialized,
+                weight_kg: None,
+                length_cm: None,
+                width_cm: None,
+                height_cm: None,
+                power_watts: None,
+                voltage: None,
+                amperage: None,
+                requires_case: false,
+                units_per_case: None,
+                daily_rate_cents: Some(15000),
+                cost_price_cents: None,
+                replacement_value_cents: None,
+                active: true,
+                attribute_values: vec![],
+            },
+        )
+        .await
+        .unwrap();
+
+    let bulk_model = app_state
+        .services
+        .create_equipment_model(
+            &owner_session,
+            &eventrent_core::CreateEquipmentModelInput {
+                category_id: cat.id.clone(),
+                brand_id: None,
+                name: "Fita Hellermann Quantidade".to_string(),
+                model_code: Some("FITA-HL".to_string()),
+                sku: None,
+                ean: None,
+                ncm: None,
+                description: None,
+                control_mode: eventrent_core::ControlMode::Quantity,
+                weight_kg: None,
+                length_cm: None,
+                width_cm: None,
+                height_cm: None,
+                power_watts: None,
+                voltage: None,
+                amperage: None,
+                requires_case: false,
+                units_per_case: None,
+                daily_rate_cents: Some(500),
+                cost_price_cents: None,
+                replacement_value_cents: None,
+                active: true,
+                attribute_values: vec![],
+            },
+        )
+        .await
+        .unwrap();
+
+    let wh = app_state
+        .services
+        .create_warehouse(
+            &owner_session,
+            &eventrent_core::domain::inventory::CreateWarehouseInput {
+                name: "Depósito Geral Quantidade".to_string(),
+                code: "WH-QTY-01".to_string(),
+                description: None,
+                address_line1: None,
+                address_line2: None,
+                city: None,
+                state: None,
+                postal_code: None,
+                is_default: Some(false),
+            },
+        )
+        .await
+        .unwrap();
+
+    // 1. Tentar record_stock_movement com modelo serializado deve FALHAR categoricamente com CoreError::Validation
+    let err_serial = app_state
+        .services
+        .record_stock_movement(
+            &owner_session,
+            &eventrent_core::domain::inventory::RecordStockMovementInput {
+                equipment_model_id: serial_model.model.id.clone(),
+                from_warehouse_id: None,
+                to_warehouse_id: Some(wh.id.clone()),
+                movement_type: eventrent_core::domain::inventory::StockMovementType::PurchaseIn,
+                quantity: 1,
+                reason: "Tentativa indevida de movimentação manual em modelo serializado"
+                    .to_string(),
+                reference_id: None,
+            },
+        )
+        .await
+        .unwrap_err();
+
+    match err_serial {
+        eventrent_core::CoreError::Validation(msg) => {
+            assert!(
+                msg.contains("Movimentações manuais são permitidas apenas para modelos de controle por quantidade"),
+                "Mensagem de erro deve indicar que movimentações manuais são exclusivas para modelos quantity: {}",
+                msg
+            );
+        }
+        other => panic!("Esperado CoreError::Validation, recebido: {:?}", other),
+    }
+
+    // 2. Chamar record_stock_movement com modelo quantity deve TER SUCESSO
+    let mov_qty = app_state
+        .services
+        .record_stock_movement(
+            &owner_session,
+            &eventrent_core::domain::inventory::RecordStockMovementInput {
+                equipment_model_id: bulk_model.model.id.clone(),
+                from_warehouse_id: None,
+                to_warehouse_id: Some(wh.id.clone()),
+                movement_type: eventrent_core::domain::inventory::StockMovementType::PurchaseIn,
+                quantity: 50,
+                reason: "Entrada legítima de 50 unidades de modelo por quantidade".to_string(),
+                reference_id: None,
+            },
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(mov_qty.quantity, 50);
+
+    let bal = app_state
+        .services
+        .get_stock_balance(&owner_session, &wh.id, &bulk_model.model.id)
+        .await
+        .unwrap();
+    assert_eq!(bal.quantity_on_hand, 50);
 }

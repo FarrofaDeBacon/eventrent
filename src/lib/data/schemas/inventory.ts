@@ -234,13 +234,10 @@ export type StockMovement = z.infer<typeof StockMovementSchema>;
 
 export const RecordStockMovementInputSchema = z.object({
   equipment_model_id: z.string().min(1, "Modelo é obrigatório"),
-  equipment_unit_id: z.string().nullable().optional(),
   from_warehouse_id: z.string().nullable().optional(),
   to_warehouse_id: z.string().nullable().optional(),
   movement_type: StockMovementTypeSchema,
   quantity: z.number().int().positive("Quantidade deve ser maior que zero"),
-  previous_unit_status: UnitStatusSchema.nullable().optional(),
-  new_unit_status: UnitStatusSchema.nullable().optional(),
   reason: z.string().min(1, "Motivo é obrigatório"),
   reference_id: z.string().nullable().optional(),
 });

@@ -823,7 +823,7 @@ Em atendimento ao veredito de revisão formal do PR #14 (FASE 2B-rev4), foram im
 - **Trecho do Serviço (Preenchimento Obrigatório de Status em Alterações de Unidade)**:
 
 <!-- prettier-ignore -->
-<!-- snippet: crates/core/src/services/inventory.rs:836-859 -->
+<!-- snippet: crates/core/src/services/inventory.rs:836-859 (@5b7cd25) -->
 ```rust
                         let final_reason = inp
                             .status_change_reason

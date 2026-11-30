@@ -454,15 +454,10 @@ pub struct DecommissionEquipmentUnitInput {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct RecordStockMovementInput {
     pub equipment_model_id: String,
-    pub equipment_unit_id: Option<String>,
     pub from_warehouse_id: Option<String>,
     pub to_warehouse_id: Option<String>,
     pub movement_type: StockMovementType,
     pub quantity: i64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub previous_unit_status: Option<UnitStatus>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub new_unit_status: Option<UnitStatus>,
     pub reason: String,
     pub reference_id: Option<String>,
 }
