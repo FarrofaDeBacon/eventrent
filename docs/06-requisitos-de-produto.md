@@ -56,6 +56,33 @@ Este documento consolida os requisitos de produto e regras de domínio que gover
 
 ---
 
+## 2E. Esquemas de Etiquetas, Tombamento em Lote, Contêineres, QR Code e Code 128 (Fase 2E)
+
+1. **Esquema Flexível de Etiquetas Paramétricas (ADR-0019)**:
+   - Suporte aos tokens `{PREFIXO}`, `{CAT}`, `{MODELO}`, `{ANO}` e `{SEQ:N}` (largura de 3 a 8 dígitos).
+   - Hierarquia de resolução com herança e override: Modelo -> Categoria -> Padrão Global do Tenant (`{PREFIXO}{SEQ:6}` com fallback `EQ000001`).
+   - Tabela segmentada de contadores atômicos `patrimony_counter (tenant_id, counter_key, last_number, updated_at)`.
+   - Operação atômica `reserve_patrimony_block(tenant_id, counter_key, count)` garantindo ausência de duplicatas e furos com rollback em caso de falha transacional.
+
+2. **Tombamento e Entrada em Lote (`unit_batch`)**:
+   - Entidade `unit_batch` vinculando aquisições massivas a fornecedor, nota fiscal, garantia e custo unitário.
+   - Pré-visualização determinística de etiquetas antes da gravação (`preview_batch_units`).
+   - Criação em lote transacional (`batch_create_units`) com geração individual de movimentos de compra no livro-razão e consolidação no saldo de estoque e log de auditoria.
+
+3. **Contêineres e Flight Cases (`equipment_container`)**:
+   - Gestão de cases, racks de amplificação, pallets e bags com capacidade recomendada e depósito atual.
+   - Coluna `container_id` na entidade `equipment_unit` para rastreio de acondicionamento.
+   - Transferência logística conjunta: movimentar um contêiner transfere atomicamente todas as unidades acondicionadas, gerando os registros de `TransferOut` e `TransferIn` correspondentes.
+   - Bloqueio de exclusão ou baixa de contêiner com unidades em seu interior.
+
+4. **Simbologia de Códigos de Barras e Impressão (ADR-0020)**:
+   - Geração de **QR Code** no backend nativo Rust via crate `qrcode` em SVG vetorial de resolução infinita (ECC Médio 15%).
+   - Geração de **Code 128 (Subconjunto B)** em TypeScript puro com checksum módulo 103 determinístico, zona de silêncio e renderização SVG.
+   - Presets comerciais de mídia: Bobina/Rolo Contínuo (`50x30 mm`, `100x50 mm` para Zebra/Argox) e Folha A4 (`Pimaco 6180`, `Pimaco 6182` para impressoras convencionais).
+   - Histórico e auditoria de impressões na tabela append-only `label_print_log`.
+
+---
+
 ## 3. Portabilidade Multi-Usuário e PostgreSQL (Fase 2.5)
 
 1. **Paridade SQLite ↔ PostgreSQL**:
