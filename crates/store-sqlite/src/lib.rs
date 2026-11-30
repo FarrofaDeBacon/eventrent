@@ -7564,6 +7564,193 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_migration_0012_schema_triggers_and_constraints() {
+        let pool = init_memory_db().await.unwrap();
+        let store = SqliteStore::new(pool.clone()).into_bundle();
+        let tenant_id = ensure_default_tenant(store.tenants.as_ref(), store.branding.as_ref())
+            .await
+            .unwrap();
+        contract_system_roles(&store, &tenant_id).await;
+
+        let now = Utc::now().to_rfc3339();
+
+        // 1. patrimony_counter: inserção e atualização atômica de last_number
+        sqlx::query(
+            "INSERT INTO patrimony_counter (tenant_id, counter_key, last_number, updated_at)
+             VALUES (?, 'ILU-2026', 10, ?)",
+        )
+        .bind(&tenant_id)
+        .bind(&now)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let updated_count: i64 = sqlx::query_scalar(
+            "UPDATE patrimony_counter SET last_number = last_number + 5, updated_at = ?
+             WHERE tenant_id = ? AND counter_key = 'ILU-2026'
+             RETURNING last_number",
+        )
+        .bind(&now)
+        .bind(&tenant_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(updated_count, 15);
+
+        // 2. Colunas novas em equipment_category e equipment_model
+        sqlx::query(
+            "INSERT INTO equipment_category (id, tenant_id, name, name_normalized, label_code, label_pattern, created_at, updated_at)
+             VALUES ('cat_012', ?, 'Iluminação', 'iluminacao', 'ILU', '{CAT}-{SEQ:4}', ?, ?)",
+        )
+        .bind(&tenant_id)
+        .bind(&now)
+        .bind(&now)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        sqlx::query(
+            "INSERT INTO equipment_model (id, tenant_id, category_id, name, name_sort, search_text, control_mode, label_code, label_pattern, created_at, updated_at)
+             VALUES ('mod_012', ?, 'cat_012', 'Moving Beam 230', 'moving beam 230', 'moving beam 230', 'serialized', 'BM230', '{CAT}-{MODELO}-{SEQ:4}', ?, ?)",
+        )
+        .bind(&tenant_id)
+        .bind(&now)
+        .bind(&now)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let role_id: String = sqlx::query_scalar("SELECT id FROM role WHERE tenant_id = ? LIMIT 1")
+            .bind(&tenant_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        let user_id = "usr_012_test";
+        sqlx::query(
+            "INSERT INTO app_user (id, tenant_id, name, email, password_hash, role_id, active, created_at, updated_at)
+             VALUES (?, ?, 'Gestor', 'gestor@012.local', 'hash', ?, 1, ?, ?)",
+        )
+        .bind(user_id)
+        .bind(&tenant_id)
+        .bind(&role_id)
+        .bind(&now)
+        .bind(&now)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        // 3. unit_batch
+        sqlx::query(
+            "INSERT INTO unit_batch (id, tenant_id, equipment_model_id, quantity, prefix_applied, created_at, created_by)
+             VALUES ('batch_01', ?, 'mod_012', 10, 'ILU-', ?, ?)",
+        )
+        .bind(&tenant_id)
+        .bind(&now)
+        .bind(user_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        // Quantidade <= 0 deve falhar
+        let batch_zero_err = sqlx::query(
+            "INSERT INTO unit_batch (id, tenant_id, equipment_model_id, quantity, prefix_applied, created_at, created_by)
+             VALUES ('batch_02', ?, 'mod_012', 0, 'ILU-', ?, ?)",
+        )
+        .bind(&tenant_id)
+        .bind(&now)
+        .bind(user_id)
+        .execute(&pool)
+        .await;
+        assert!(batch_zero_err.is_err());
+
+        // 4. equipment_container e depósito padrão
+        let wh = eventrent_core::ensure_default_inventory(&tenant_id, store.inventory.as_ref())
+            .await
+            .unwrap();
+
+        sqlx::query(
+            "INSERT INTO equipment_container (id, tenant_id, code, name, container_type, capacity, current_warehouse_id, created_at, updated_at)
+             VALUES ('cont_01', ?, 'CASE-BM-01', 'Case Duplo Beam #01', 'flight_case', 2, ?, ?, ?)",
+        )
+        .bind(&tenant_id)
+        .bind(&wh.id)
+        .bind(&now)
+        .bind(&now)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        // Código duplicado no mesmo tenant deve falhar
+        let cont_dup_err = sqlx::query(
+            "INSERT INTO equipment_container (id, tenant_id, code, name, container_type, capacity, current_warehouse_id, created_at, updated_at)
+             VALUES ('cont_02', ?, 'CASE-BM-01', 'Case Duplo Beam #02', 'flight_case', 2, ?, ?, ?)",
+        )
+        .bind(&tenant_id)
+        .bind(&wh.id)
+        .bind(&now)
+        .bind(&now)
+        .execute(&pool)
+        .await;
+        assert!(cont_dup_err.is_err());
+
+        // 5. equipment_unit com batch_id e container_id
+        sqlx::query(
+            "INSERT INTO equipment_unit (id, tenant_id, equipment_model_id, warehouse_id, patrimony_tag, batch_id, container_id, created_at, updated_at)
+             VALUES ('unit_012_1', ?, 'mod_012', ?, 'ILU-BM230-0001', 'batch_01', 'cont_01', ?, ?)",
+        )
+        .bind(&tenant_id)
+        .bind(&wh.id)
+        .bind(&now)
+        .bind(&now)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        // 6. label_template
+        sqlx::query(
+            "INSERT INTO label_template (id, tenant_id, name, media_type, width_mm, height_mm, is_default, created_at, updated_at)
+             VALUES ('tpl_01', ?, 'Zebra 100x50', 'roll', 100.0, 50.0, 1, ?, ?)",
+        )
+        .bind(&tenant_id)
+        .bind(&now)
+        .bind(&now)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        // 7. label_print_log e triggers de imutabilidade
+        sqlx::query(
+            "INSERT INTO label_print_log (id, tenant_id, template_id, unit_ids_json, total_printed, printed_by, printed_at)
+             VALUES ('log_01', ?, 'tpl_01', '[\"unit_012_1\"]', 1, ?, ?)",
+        )
+        .bind(&tenant_id)
+        .bind(user_id)
+        .bind(&now)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        // UPDATE em label_print_log deve falhar
+        let update_log_err =
+            sqlx::query("UPDATE label_print_log SET total_printed = 2 WHERE id = 'log_01'")
+                .execute(&pool)
+                .await;
+        assert!(
+            update_log_err.is_err(),
+            "UPDATE em label_print_log deve ser abortado pelo trigger trg_label_print_log_no_update"
+        );
+
+        // DELETE em label_print_log deve falhar
+        let delete_log_err = sqlx::query("DELETE FROM label_print_log WHERE id = 'log_01'")
+            .execute(&pool)
+            .await;
+        assert!(
+            delete_log_err.is_err(),
+            "DELETE em label_print_log deve ser abortado pelo trigger trg_label_print_log_no_delete"
+        );
+    }
+
+    #[tokio::test]
     async fn test_store_inventory_operations_crud_ledger() {
         use eventrent_core::{
             CoreServices, EquipmentUnit, PhysicalCondition, SessionInfo, StockMovement,
