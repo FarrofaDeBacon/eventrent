@@ -38,13 +38,13 @@ test.describe("Fluxo E2E — Gestão de Unidades Físicas e Estoque Multidepósi
     await inventoryNav.click();
     await expect(page).toHaveURL(/\/inventory$/);
 
-    // 3. Verificação do Galpão Principal padrão provisionado na tabela de depósitos
+    // 3. Verificação do Depósito principal padrão provisionado na tabela de depósitos
     await expect(
       page.getByRole("heading", { name: "Gestão de Estoque & Depósitos" }),
     ).toBeVisible();
     const warehousesTable = page.getByTestId("table-warehouses");
     await expect(warehousesTable).toBeVisible();
-    await expect(warehousesTable.getByText("Galpão Principal")).toBeVisible();
+    await expect(warehousesTable.getByText("Depósito principal")).toBeVisible();
     await expect(warehousesTable.getByText("Padrão")).toBeVisible();
 
     // 4. Cadastrar novo depósito via modal
@@ -136,7 +136,7 @@ test.describe("Fluxo E2E — Gestão de Unidades Físicas e Estoque Multidepósi
     await expect(unitsTable).toBeVisible();
     await expect(unitsTable.getByText("EQ000001")).toBeVisible();
     await expect(unitsTable.getByText("PIONEER-SN-8822")).toBeVisible();
-    await expect(unitsTable.getByText("Galpão Principal")).toBeVisible();
+    await expect(unitsTable.getByText("Depósito principal")).toBeVisible();
 
     // 10. Consultar e registrar movimentação na aba "Livro-Razão & Movimentações"
     const movementsTab = page.getByTestId("tab-movements");
