@@ -5372,3 +5372,359 @@ async fn test_inventory_task0_record_stock_movement_restricted_to_quantity_model
         .unwrap();
     assert_eq!(bal.quantity_on_hand, 50);
 }
+
+#[tokio::test]
+async fn test_catalog_task0_sanitize_model_financials_json_serialization_all_roles() {
+    let (app_state, _guard, tenant_id, owner_session, _db_path) = setup_real_app_state().await;
+
+    // 1. Setup de usuários e sessões para os 4 perfis
+    let fin_role = app_state
+        .services
+        .stores
+        .roles
+        .find_by_slug(&tenant_id, "finance")
+        .await
+        .unwrap()
+        .expect("Papel finance deve existir");
+
+    let _fin_user = app_state
+        .services
+        .create_user(
+            &owner_session,
+            &CreateUserInput {
+                name: "Felipe Financeiro".to_string(),
+                email: "felipe.fin@task03.local".to_string(),
+                password: "SenhaForte123!".to_string(),
+                role_id: fin_role.id.clone(),
+            },
+        )
+        .await
+        .unwrap();
+
+    let fin_session = app_state
+        .services
+        .login(
+            &tenant_id,
+            &LoginInput {
+                email: "felipe.fin@task03.local".to_string(),
+                password: "SenhaForte123!".to_string(),
+            },
+            &LoginPolicy::default(),
+            30,
+        )
+        .await
+        .unwrap();
+
+    let wh_role = app_state
+        .services
+        .stores
+        .roles
+        .find_by_slug(&tenant_id, "warehouse")
+        .await
+        .unwrap()
+        .expect("Papel warehouse deve existir");
+
+    let _stock_user = app_state
+        .services
+        .create_user(
+            &owner_session,
+            &CreateUserInput {
+                name: "Eduardo Estoquista".to_string(),
+                email: "eduardo.wh@task03.local".to_string(),
+                password: "SenhaForte123!".to_string(),
+                role_id: wh_role.id.clone(),
+            },
+        )
+        .await
+        .unwrap();
+
+    let stock_session = app_state
+        .services
+        .login(
+            &tenant_id,
+            &LoginInput {
+                email: "eduardo.wh@task03.local".to_string(),
+                password: "SenhaForte123!".to_string(),
+            },
+            &LoginPolicy::default(),
+            30,
+        )
+        .await
+        .unwrap();
+
+    let tech_role = app_state
+        .services
+        .stores
+        .roles
+        .find_by_slug(&tenant_id, "technician")
+        .await
+        .unwrap()
+        .expect("Papel technician deve existir");
+
+    let _tech_user = app_state
+        .services
+        .create_user(
+            &owner_session,
+            &CreateUserInput {
+                name: "Tiago Tecnico".to_string(),
+                email: "tiago.tech@task03.local".to_string(),
+                password: "SenhaForte123!".to_string(),
+                role_id: tech_role.id.clone(),
+            },
+        )
+        .await
+        .unwrap();
+
+    let tech_session = app_state
+        .services
+        .login(
+            &tenant_id,
+            &LoginInput {
+                email: "tiago.tech@task03.local".to_string(),
+                password: "SenhaForte123!".to_string(),
+            },
+            &LoginPolicy::default(),
+            30,
+        )
+        .await
+        .unwrap();
+
+    // 2. Criação de Categoria e Modelo com dados financeiros confidenciais pelo Proprietário
+    let cat = app_state
+        .services
+        .create_category(
+            &owner_session,
+            &eventrent_core::domain::catalog::CreateCategoryInput {
+                name: "Projetores Laser".to_string(),
+                parent_id: None,
+                description: None,
+                active: true,
+                sort_order: 1,
+            },
+        )
+        .await
+        .unwrap();
+
+    let model_created = app_state
+        .services
+        .create_equipment_model(
+            &owner_session,
+            &eventrent_core::CreateEquipmentModelInput {
+                category_id: cat.id.clone(),
+                brand_id: None,
+                name: "Projetor Laser 15k Lumens".to_string(),
+                model_code: Some("PRJ-15K".to_string()),
+                sku: Some("SKU-PRJ-15K".to_string()),
+                ean: None,
+                ncm: None,
+                description: Some("Projetor de altíssimo brilho para arenas".to_string()),
+                control_mode: eventrent_core::ControlMode::Serialized,
+                weight_kg: None,
+                length_cm: None,
+                width_cm: None,
+                height_cm: None,
+                power_watts: None,
+                voltage: None,
+                amperage: None,
+                requires_case: true,
+                units_per_case: Some(1),
+                daily_rate_cents: Some(85000),
+                cost_price_cents: Some(3000000), // R$ 30.000,00
+                replacement_value_cents: Some(4500000), // R$ 45.000,00
+                active: true,
+                attribute_values: vec![],
+            },
+        )
+        .await
+        .unwrap();
+
+    let model_id = &model_created.model.id;
+
+    // 3. Teste por Perfil: get_equipment_model e serialização JSON
+    // A) Proprietário (tem finance:read): deve ver todos os valores
+    let m_owner = app_state
+        .services
+        .get_equipment_model(&owner_session, model_id)
+        .await
+        .unwrap();
+    assert_eq!(m_owner.model.cost_price_cents, Some(3000000));
+    assert_eq!(m_owner.model.replacement_value_cents, Some(4500000));
+    let json_owner = serde_json::to_string(&m_owner).unwrap();
+    assert!(
+        json_owner.contains("3000000") && json_owner.contains("4500000"),
+        "JSON do proprietário deve conter os valores financeiros"
+    );
+
+    // B) Financeiro (tem finance:read): deve ver todos os valores
+    let m_fin = app_state
+        .services
+        .get_equipment_model(&fin_session, model_id)
+        .await
+        .unwrap();
+    assert_eq!(m_fin.model.cost_price_cents, Some(3000000));
+    assert_eq!(m_fin.model.replacement_value_cents, Some(4500000));
+    let json_fin = serde_json::to_string(&m_fin).unwrap();
+    assert!(
+        json_fin.contains("3000000") && json_fin.contains("4500000"),
+        "JSON do financeiro deve conter os valores financeiros"
+    );
+
+    // C) Estoquista (NÃO tem finance:read): campos devem ser sanitizados para None e null no JSON
+    let m_stock = app_state
+        .services
+        .get_equipment_model(&stock_session, model_id)
+        .await
+        .unwrap();
+    assert_eq!(
+        m_stock.model.cost_price_cents, None,
+        "cost_price_cents deve ser None para o estoquista"
+    );
+    assert_eq!(
+        m_stock.model.replacement_value_cents, None,
+        "replacement_value_cents deve ser None para o estoquista"
+    );
+    let json_stock = serde_json::to_string(&m_stock).unwrap();
+    assert!(
+        !json_stock.contains("3000000") && !json_stock.contains("4500000"),
+        "JSON do estoquista JAMAIS deve conter valores confidenciais de custo ou reposição: {}",
+        json_stock
+    );
+    let val_stock: serde_json::Value = serde_json::from_str(&json_stock).unwrap();
+    assert!(
+        val_stock["model"]["cost_price_cents"].is_null(),
+        "Campo cost_price_cents no JSON do estoquista deve ser nulo"
+    );
+    assert!(
+        val_stock["model"]["replacement_value_cents"].is_null(),
+        "Campo replacement_value_cents no JSON do estoquista deve ser nulo"
+    );
+
+    // D) Técnico (NÃO tem finance:read): campos devem ser sanitizados para None e null no JSON
+    let m_tech = app_state
+        .services
+        .get_equipment_model(&tech_session, model_id)
+        .await
+        .unwrap();
+    assert_eq!(
+        m_tech.model.cost_price_cents, None,
+        "cost_price_cents deve ser None para o técnico"
+    );
+    assert_eq!(
+        m_tech.model.replacement_value_cents, None,
+        "replacement_value_cents deve ser None para o técnico"
+    );
+    let json_tech = serde_json::to_string(&m_tech).unwrap();
+    assert!(
+        !json_tech.contains("3000000") && !json_tech.contains("4500000"),
+        "JSON do técnico JAMAIS deve conter valores confidenciais de custo ou reposição: {}",
+        json_tech
+    );
+    let val_tech: serde_json::Value = serde_json::from_str(&json_tech).unwrap();
+    assert!(
+        val_tech["model"]["cost_price_cents"].is_null(),
+        "Campo cost_price_cents no JSON do técnico deve ser nulo"
+    );
+    assert!(
+        val_tech["model"]["replacement_value_cents"].is_null(),
+        "Campo replacement_value_cents no JSON do técnico deve ser nulo"
+    );
+
+    // 4. Teste por Perfil: list_equipment_models e serialização JSON
+    let list_owner = app_state
+        .services
+        .list_equipment_models(
+            &owner_session,
+            &eventrent_core::CatalogListFilter {
+                query: Some("Projetor Laser".to_string()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let json_list_owner = serde_json::to_string(&list_owner).unwrap();
+    assert!(json_list_owner.contains("3000000"));
+
+    let list_stock = app_state
+        .services
+        .list_equipment_models(
+            &stock_session,
+            &eventrent_core::CatalogListFilter {
+                query: Some("Projetor Laser".to_string()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let json_list_stock = serde_json::to_string(&list_stock).unwrap();
+    assert!(
+        !json_list_stock.contains("3000000") && !json_list_stock.contains("4500000"),
+        "Listagem serializada em JSON para estoquista não deve conter valores financeiros"
+    );
+
+    let list_tech = app_state
+        .services
+        .list_equipment_models(
+            &tech_session,
+            &eventrent_core::CatalogListFilter {
+                query: Some("Projetor Laser".to_string()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let json_list_tech = serde_json::to_string(&list_tech).unwrap();
+    assert!(
+        !json_list_tech.contains("3000000") && !json_list_tech.contains("4500000"),
+        "Listagem serializada em JSON para técnico não deve conter valores financeiros"
+    );
+
+    // 5. Teste de update_equipment_model: retorno sanitizado para quem não tem finance:read
+    let updated_by_stock = app_state
+        .services
+        .update_equipment_model(
+            &stock_session,
+            model_id,
+            &eventrent_core::domain::catalog::UpdateEquipmentModelInput {
+                expected_updated_at: model_created.model.updated_at.clone(),
+                category_id: cat.id.clone(),
+                brand_id: None,
+                name: "Projetor Laser 15k Lumens (Revisado)".to_string(),
+                model_code: Some("PRJ-15K-REV".to_string()),
+                sku: Some("SKU-PRJ-15K".to_string()),
+                ean: None,
+                ncm: None,
+                description: Some("Descrição atualizada pelo estoque".to_string()),
+                control_mode: eventrent_core::ControlMode::Serialized,
+                weight_kg: None,
+                length_cm: None,
+                width_cm: None,
+                height_cm: None,
+                power_watts: None,
+                voltage: None,
+                amperage: None,
+                requires_case: true,
+                units_per_case: Some(1),
+                daily_rate_cents: Some(85000),
+                cost_price_cents: None,
+                replacement_value_cents: None,
+                active: true,
+                attribute_values: vec![],
+            },
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(
+        updated_by_stock.model.cost_price_cents, None,
+        "Retorno de update_equipment_model para estoque deve estar sanitizado"
+    );
+    assert_eq!(
+        updated_by_stock.model.replacement_value_cents, None,
+        "Retorno de update_equipment_model para estoque deve estar sanitizado"
+    );
+    let json_updated_stock = serde_json::to_string(&updated_by_stock).unwrap();
+    assert!(
+        !json_updated_stock.contains("3000000") && !json_updated_stock.contains("4500000"),
+        "JSON retornado ao estoque no update não deve expor valores financeiros confidenciais"
+    );
+}
