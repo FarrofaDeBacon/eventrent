@@ -4616,3 +4616,636 @@ async fn test_inventory_default_warehouse_transactional_guarantees_and_block_rul
         "Excluir depósito com saldo de estoque deve retornar Conflict"
     );
 }
+
+#[tokio::test]
+async fn test_inventory_task0_unit_lifecycle_restrictions_and_comprehensive_reconciliation() {
+    let (app_state, _guard, _tenant_id, owner_session, _db_path) = setup_real_app_state().await;
+
+    // 1. Depósitos
+    let wh1 = app_state
+        .services
+        .create_warehouse(
+            &owner_session,
+            &eventrent_core::domain::inventory::CreateWarehouseInput {
+                name: "Depósito Alfa".to_string(),
+                code: "ALF".to_string(),
+                description: None,
+                address_line1: None,
+                address_line2: None,
+                city: None,
+                state: None,
+                postal_code: None,
+                is_default: Some(true),
+            },
+        )
+        .await
+        .unwrap();
+
+    let wh2 = app_state
+        .services
+        .create_warehouse(
+            &owner_session,
+            &eventrent_core::domain::inventory::CreateWarehouseInput {
+                name: "Depósito Beta".to_string(),
+                code: "BET".to_string(),
+                description: None,
+                address_line1: None,
+                address_line2: None,
+                city: None,
+                state: None,
+                postal_code: None,
+                is_default: Some(false),
+            },
+        )
+        .await
+        .unwrap();
+
+    let cat = app_state
+        .services
+        .create_category(
+            &owner_session,
+            &eventrent_core::domain::catalog::CreateCategoryInput {
+                name: "Áudio Pro".to_string(),
+                parent_id: None,
+                description: None,
+                active: true,
+                sort_order: 1,
+            },
+        )
+        .await
+        .unwrap();
+
+    let model_serial = app_state
+        .services
+        .create_equipment_model(
+            &owner_session,
+            &eventrent_core::CreateEquipmentModelInput {
+                category_id: cat.id.clone(),
+                brand_id: None,
+                name: "Microfone Sem Fio Beta58".to_string(),
+                model_code: Some("BETA-58".to_string()),
+                sku: None,
+                ean: None,
+                ncm: None,
+                description: None,
+                control_mode: eventrent_core::ControlMode::Serialized,
+                weight_kg: None,
+                length_cm: None,
+                width_cm: None,
+                height_cm: None,
+                power_watts: None,
+                voltage: None,
+                amperage: None,
+                requires_case: false,
+                units_per_case: None,
+                daily_rate_cents: Some(5000),
+                cost_price_cents: Some(150000),
+                replacement_value_cents: Some(200000),
+                active: true,
+                attribute_values: vec![],
+            },
+        )
+        .await
+        .unwrap();
+
+    // 2. Criação de unidade 1 para teste de baixa (decommissioned é somente leitura)
+    let u1 = app_state
+        .services
+        .create_equipment_unit(
+            &owner_session,
+            &eventrent_core::domain::inventory::CreateEquipmentUnitInput {
+                equipment_model_id: model_serial.model.id.clone(),
+                warehouse_id: Some(wh1.id.clone()),
+                serial_number: Some("SN-U1".to_string()),
+                physical_condition: Some(
+                    eventrent_core::domain::inventory::PhysicalCondition::Good,
+                ),
+                notes: Some("Unidade 1".to_string()),
+                acquisition_date: None,
+                warranty_expires_at: None,
+                acquisition_cost_cents: None,
+                supplier_id: None,
+                invoice_number: None,
+                origin: None,
+                return_by: None,
+                usage_hours: None,
+                location_note: None,
+            },
+        )
+        .await
+        .unwrap();
+
+    let u1_decom = app_state
+        .services
+        .decommission_equipment_unit(
+            &owner_session,
+            &u1.id,
+            &eventrent_core::domain::inventory::DecommissionEquipmentUnitInput {
+                expected_updated_at: u1.updated_at.clone(),
+                reason: "Quebra total irrecuperável".to_string(),
+            },
+        )
+        .await
+        .unwrap();
+
+    // Tentar atualizar qualquer dado de u1_decom DEVE falhar com Conflict
+    let update_decom_err = app_state
+        .services
+        .update_equipment_unit(
+            &owner_session,
+            &u1_decom.id,
+            &eventrent_core::domain::inventory::UpdateEquipmentUnitInput {
+                expected_updated_at: u1_decom.updated_at.clone(),
+                warehouse_id: Some(wh2.id.clone()),
+                serial_number: None,
+                status: None,
+                physical_condition: None,
+                notes: Some("Tentando alterar unidade baixada".to_string()),
+                acquisition_date: None,
+                warranty_expires_at: None,
+                acquisition_cost_cents: None,
+                supplier_id: None,
+                invoice_number: None,
+                origin: None,
+                return_by: None,
+                usage_hours: None,
+                location_note: None,
+                active: None,
+                status_change_reason: None,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(update_decom_err, eventrent_core::CoreError::Conflict(_)),
+        "Qualquer update em unidade baixada deve retornar Conflict"
+    );
+
+    // 3. Criação de unidade 2 para teste de unidade perdida (lost)
+    let u2 = app_state
+        .services
+        .create_equipment_unit(
+            &owner_session,
+            &eventrent_core::domain::inventory::CreateEquipmentUnitInput {
+                equipment_model_id: model_serial.model.id.clone(),
+                warehouse_id: Some(wh1.id.clone()),
+                serial_number: Some("SN-U2".to_string()),
+                physical_condition: Some(
+                    eventrent_core::domain::inventory::PhysicalCondition::Good,
+                ),
+                notes: Some("Unidade 2".to_string()),
+                acquisition_date: None,
+                warranty_expires_at: None,
+                acquisition_cost_cents: None,
+                supplier_id: None,
+                invoice_number: None,
+                origin: None,
+                return_by: None,
+                usage_hours: None,
+                location_note: None,
+            },
+        )
+        .await
+        .unwrap();
+
+    let u2_lost = app_state
+        .services
+        .update_equipment_unit(
+            &owner_session,
+            &u2.id,
+            &eventrent_core::domain::inventory::UpdateEquipmentUnitInput {
+                expected_updated_at: u2.updated_at.clone(),
+                warehouse_id: None,
+                serial_number: None,
+                status: Some(eventrent_core::domain::inventory::UnitStatus::Lost),
+                physical_condition: None,
+                notes: None,
+                acquisition_date: None,
+                warranty_expires_at: None,
+                acquisition_cost_cents: None,
+                supplier_id: None,
+                invoice_number: None,
+                origin: None,
+                return_by: None,
+                usage_hours: None,
+                location_note: None,
+                active: None,
+                status_change_reason: Some("Extraviado em evento".to_string()),
+            },
+        )
+        .await
+        .unwrap();
+
+    // 3.1. Tentativa de mudar depósito de unidade lost DEVE FALHAR
+    let move_lost_err = app_state
+        .services
+        .update_equipment_unit(
+            &owner_session,
+            &u2_lost.id,
+            &eventrent_core::domain::inventory::UpdateEquipmentUnitInput {
+                expected_updated_at: u2_lost.updated_at.clone(),
+                warehouse_id: Some(wh2.id.clone()),
+                serial_number: None,
+                status: None,
+                physical_condition: None,
+                notes: None,
+                acquisition_date: None,
+                warranty_expires_at: None,
+                acquisition_cost_cents: None,
+                supplier_id: None,
+                invoice_number: None,
+                origin: None,
+                return_by: None,
+                usage_hours: None,
+                location_note: None,
+                active: None,
+                status_change_reason: None,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(move_lost_err, eventrent_core::CoreError::Validation(_)),
+        "Mudar depósito de unidade perdida deve falhar com Validation"
+    );
+
+    // 3.2. Tentativa de mudar status de lost para Maintenance DEVE FALHAR
+    let lost_to_maint_err = app_state
+        .services
+        .update_equipment_unit(
+            &owner_session,
+            &u2_lost.id,
+            &eventrent_core::domain::inventory::UpdateEquipmentUnitInput {
+                expected_updated_at: u2_lost.updated_at.clone(),
+                warehouse_id: None,
+                serial_number: None,
+                status: Some(eventrent_core::domain::inventory::UnitStatus::Maintenance),
+                physical_condition: None,
+                notes: None,
+                acquisition_date: None,
+                warranty_expires_at: None,
+                acquisition_cost_cents: None,
+                supplier_id: None,
+                invoice_number: None,
+                origin: None,
+                return_by: None,
+                usage_hours: None,
+                location_note: None,
+                active: None,
+                status_change_reason: Some("Tentativa inválida".to_string()),
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(lost_to_maint_err, eventrent_core::CoreError::Validation(_)),
+        "Transição de lost para maintenance deve falhar"
+    );
+
+    // 3.3. Edição de observações enquanto lost: PERMITIDO
+    let u2_notes_updated = app_state
+        .services
+        .update_equipment_unit(
+            &owner_session,
+            &u2_lost.id,
+            &eventrent_core::domain::inventory::UpdateEquipmentUnitInput {
+                expected_updated_at: u2_lost.updated_at.clone(),
+                warehouse_id: None,
+                serial_number: None,
+                status: None,
+                physical_condition: None,
+                notes: Some("B.O. registrado na delegacia".to_string()),
+                acquisition_date: None,
+                warranty_expires_at: None,
+                acquisition_cost_cents: None,
+                supplier_id: None,
+                invoice_number: None,
+                origin: None,
+                return_by: None,
+                usage_hours: None,
+                location_note: None,
+                active: None,
+                status_change_reason: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        u2_notes_updated.notes.as_deref(),
+        Some("B.O. registrado na delegacia")
+    );
+
+    // 3.4. Recuperação (lost -> available com justificativa): PERMITIDO
+    let u2_recovered = app_state
+        .services
+        .update_equipment_unit(
+            &owner_session,
+            &u2_notes_updated.id,
+            &eventrent_core::domain::inventory::UpdateEquipmentUnitInput {
+                expected_updated_at: u2_notes_updated.updated_at.clone(),
+                warehouse_id: None,
+                serial_number: None,
+                status: Some(eventrent_core::domain::inventory::UnitStatus::Available),
+                physical_condition: None,
+                notes: None,
+                acquisition_date: None,
+                warranty_expires_at: None,
+                acquisition_cost_cents: None,
+                supplier_id: None,
+                invoice_number: None,
+                origin: None,
+                return_by: None,
+                usage_hours: None,
+                location_note: None,
+                active: None,
+                status_change_reason: Some("Encontrado na caixa de retorno de cabos".to_string()),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        u2_recovered.status,
+        eventrent_core::domain::inventory::UnitStatus::Available
+    );
+
+    // 4. Mudança de depósito permitida para available, maintenance e damaged
+    // 4.1. u2_recovered agora é available -> move para wh2
+    let u2_transferred = app_state
+        .services
+        .update_equipment_unit(
+            &owner_session,
+            &u2_recovered.id,
+            &eventrent_core::domain::inventory::UpdateEquipmentUnitInput {
+                expected_updated_at: u2_recovered.updated_at.clone(),
+                warehouse_id: Some(wh2.id.clone()),
+                serial_number: None,
+                status: None,
+                physical_condition: None,
+                notes: None,
+                acquisition_date: None,
+                warranty_expires_at: None,
+                acquisition_cost_cents: None,
+                supplier_id: None,
+                invoice_number: None,
+                origin: None,
+                return_by: None,
+                usage_hours: None,
+                location_note: None,
+                active: None,
+                status_change_reason: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(u2_transferred.warehouse_id, wh2.id);
+
+    // 4.2. Coloca em maintenance e move para wh1
+    let u2_maint = app_state
+        .services
+        .update_equipment_unit(
+            &owner_session,
+            &u2_transferred.id,
+            &eventrent_core::domain::inventory::UpdateEquipmentUnitInput {
+                expected_updated_at: u2_transferred.updated_at.clone(),
+                warehouse_id: None,
+                serial_number: None,
+                status: Some(eventrent_core::domain::inventory::UnitStatus::Maintenance),
+                physical_condition: None,
+                notes: None,
+                acquisition_date: None,
+                warranty_expires_at: None,
+                acquisition_cost_cents: None,
+                supplier_id: None,
+                invoice_number: None,
+                origin: None,
+                return_by: None,
+                usage_hours: None,
+                location_note: None,
+                active: None,
+                status_change_reason: Some("Revisão de conectores".to_string()),
+            },
+        )
+        .await
+        .unwrap();
+
+    let u2_maint_moved = app_state
+        .services
+        .update_equipment_unit(
+            &owner_session,
+            &u2_maint.id,
+            &eventrent_core::domain::inventory::UpdateEquipmentUnitInput {
+                expected_updated_at: u2_maint.updated_at.clone(),
+                warehouse_id: Some(wh1.id.clone()),
+                serial_number: None,
+                status: None,
+                physical_condition: None,
+                notes: None,
+                acquisition_date: None,
+                warranty_expires_at: None,
+                acquisition_cost_cents: None,
+                supplier_id: None,
+                invoice_number: None,
+                origin: None,
+                return_by: None,
+                usage_hours: None,
+                location_note: None,
+                active: None,
+                status_change_reason: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(u2_maint_moved.warehouse_id, wh1.id);
+
+    // 4.3. Coloca em damaged e move para wh2
+    let u2_damaged = app_state
+        .services
+        .update_equipment_unit(
+            &owner_session,
+            &u2_maint_moved.id,
+            &eventrent_core::domain::inventory::UpdateEquipmentUnitInput {
+                expected_updated_at: u2_maint_moved.updated_at.clone(),
+                warehouse_id: None,
+                serial_number: None,
+                status: Some(eventrent_core::domain::inventory::UnitStatus::Damaged),
+                physical_condition: None,
+                notes: None,
+                acquisition_date: None,
+                warranty_expires_at: None,
+                acquisition_cost_cents: None,
+                supplier_id: None,
+                invoice_number: None,
+                origin: None,
+                return_by: None,
+                usage_hours: None,
+                location_note: None,
+                active: None,
+                status_change_reason: Some("Dano constatado".to_string()),
+            },
+        )
+        .await
+        .unwrap();
+
+    let u2_damaged_moved = app_state
+        .services
+        .update_equipment_unit(
+            &owner_session,
+            &u2_damaged.id,
+            &eventrent_core::domain::inventory::UpdateEquipmentUnitInput {
+                expected_updated_at: u2_damaged.updated_at.clone(),
+                warehouse_id: Some(wh2.id.clone()),
+                serial_number: None,
+                status: None,
+                physical_condition: None,
+                notes: None,
+                acquisition_date: None,
+                warranty_expires_at: None,
+                acquisition_cost_cents: None,
+                supplier_id: None,
+                invoice_number: None,
+                origin: None,
+                return_by: None,
+                usage_hours: None,
+                location_note: None,
+                active: None,
+                status_change_reason: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(u2_damaged_moved.warehouse_id, wh2.id);
+
+    // 5. Exclusão por engano (<24h) de unidade recém cadastrada
+    let u_accidental = app_state
+        .services
+        .create_equipment_unit(
+            &owner_session,
+            &eventrent_core::domain::inventory::CreateEquipmentUnitInput {
+                equipment_model_id: model_serial.model.id.clone(),
+                warehouse_id: Some(wh1.id.clone()),
+                serial_number: Some("SN-ACCIDENTAL".to_string()),
+                physical_condition: Some(eventrent_core::domain::inventory::PhysicalCondition::New),
+                notes: None,
+                acquisition_date: None,
+                warranty_expires_at: None,
+                acquisition_cost_cents: None,
+                supplier_id: None,
+                invoice_number: None,
+                origin: None,
+                return_by: None,
+                usage_hours: None,
+                location_note: None,
+            },
+        )
+        .await
+        .unwrap();
+
+    app_state
+        .services
+        .delete_equipment_unit(&owner_session, &u_accidental.id)
+        .await
+        .unwrap();
+
+    // 6. Conciliação Matemática Rigorosa em wh1 e wh2
+    for wh in [&wh1, &wh2] {
+        let bal = app_state
+            .services
+            .get_stock_balance(&owner_session, &wh.id, &model_serial.model.id)
+            .await
+            .unwrap();
+
+        let movs = app_state
+            .services
+            .list_stock_movements(
+                &owner_session,
+                &eventrent_core::domain::inventory::StockMovementFilter {
+                    equipment_model_id: Some(model_serial.model.id.clone()),
+                    equipment_unit_id: None,
+                    warehouse_id: Some(wh.id.clone()),
+                    movement_type: None,
+                    limit: Some(500),
+                },
+            )
+            .await
+            .unwrap();
+
+        let mut ledger_on_hand = 0i64;
+        let mut ledger_maintenance = 0i64;
+        for m in &movs {
+            let eff = eventrent_core::domain::inventory::calculate_stock_balance_effect(
+                m.movement_type,
+                m.quantity,
+                m.from_warehouse_id.as_deref() == Some(&wh.id),
+                m.to_warehouse_id.as_deref() == Some(&wh.id),
+                m.previous_unit_status,
+                m.new_unit_status,
+            );
+            if m.from_warehouse_id.as_deref() == Some(&wh.id) {
+                ledger_on_hand += eff.from_on_hand_delta;
+                ledger_maintenance += eff.from_maintenance_delta;
+            }
+            if m.to_warehouse_id.as_deref() == Some(&wh.id) {
+                ledger_on_hand += eff.to_on_hand_delta;
+                ledger_maintenance += eff.to_maintenance_delta;
+            }
+        }
+
+        assert_eq!(
+            bal.quantity_on_hand, ledger_on_hand,
+            "Saldo quantity_on_hand deve ser idêntico ao livro-razão no depósito {}",
+            wh.code
+        );
+        assert_eq!(
+            bal.quantity_maintenance, ledger_maintenance,
+            "Saldo quantity_maintenance deve ser idêntico ao livro-razão no depósito {}",
+            wh.code
+        );
+
+        let units_in_wh = app_state
+            .services
+            .list_equipment_units(
+                &owner_session,
+                &eventrent_core::domain::inventory::EquipmentUnitFilter {
+                    equipment_model_id: Some(model_serial.model.id.clone()),
+                    warehouse_id: Some(wh.id.clone()),
+                    status: None,
+                    search: None,
+                    active_only: Some(true),
+                    limit: Some(500),
+                    cursor: None,
+                },
+            )
+            .await
+            .unwrap();
+
+        let physical_on_hand = units_in_wh
+            .items
+            .iter()
+            .filter(|u| {
+                matches!(
+                    u.unit.status,
+                    eventrent_core::domain::inventory::UnitStatus::Available
+                        | eventrent_core::domain::inventory::UnitStatus::Maintenance
+                        | eventrent_core::domain::inventory::UnitStatus::Damaged
+                )
+            })
+            .count() as i64;
+
+        let physical_maintenance = units_in_wh
+            .items
+            .iter()
+            .filter(|u| u.unit.status == eventrent_core::domain::inventory::UnitStatus::Maintenance)
+            .count() as i64;
+
+        assert_eq!(
+            bal.quantity_on_hand, physical_on_hand,
+            "Saldo quantity_on_hand deve coincidir com contagem de unidades ativas físicas no depósito {}",
+            wh.code
+        );
+        assert_eq!(
+            bal.quantity_maintenance, physical_maintenance,
+            "Saldo quantity_maintenance deve coincidir com contagem em manutenção no depósito {}",
+            wh.code
+        );
+    }
+}

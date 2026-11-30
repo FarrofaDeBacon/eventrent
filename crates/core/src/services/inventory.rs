@@ -652,6 +652,47 @@ impl CoreServices {
                     let old_status = existing.status;
                     let target_status = inp.status.unwrap_or(old_status);
 
+                    // 0.1: Unidade baixada é terminal e somente leitura (qualquer alteração é rejeitada)
+                    if existing.status == UnitStatus::Decommissioned {
+                        return Err(CoreError::Conflict(
+                            "Unidade baixada (decommissioned) é terminal e somente leitura. Nenhuma alteração é permitida."
+                                .to_string(),
+                        ));
+                    }
+
+                    // 0.1: Unidade perdida só permite transição para available (RecoveryIn com justificativa) ou edição de observações
+                    if existing.status == UnitStatus::Lost {
+                        let is_recovery = target_status == UnitStatus::Available;
+                        let is_staying_lost = target_status == UnitStatus::Lost;
+                        if !is_recovery && !is_staying_lost {
+                            return Err(CoreError::Validation(
+                                "Unidade com status 'lost' só permite transição para 'available' (recuperação com justificativa) ou edição de observações."
+                                    .to_string(),
+                            ));
+                        }
+
+                        let has_other_changes = inp.warehouse_id.as_ref().map(|w| w != &existing.warehouse_id).unwrap_or(false)
+                            || inp.serial_number.is_some()
+                            || inp.physical_condition.is_some()
+                            || inp.acquisition_date.is_some()
+                            || inp.warranty_expires_at.is_some()
+                            || inp.acquisition_cost_cents.is_some()
+                            || inp.supplier_id.is_some()
+                            || inp.invoice_number.is_some()
+                            || inp.origin.is_some()
+                            || inp.return_by.is_some()
+                            || inp.usage_hours.is_some()
+                            || inp.location_note.is_some()
+                            || inp.active.is_some();
+
+                        if has_other_changes {
+                            return Err(CoreError::Validation(
+                                "Unidade com status 'lost' não permite alteração de dados cadastrais, depósito ou financeiros (apenas observações ou recuperação)."
+                                    .to_string(),
+                            ));
+                        }
+                    }
+
                     validate_status_transition(
                         old_status,
                         target_status,
@@ -661,6 +702,17 @@ impl CoreServices {
                     let new_warehouse_id = match &inp.warehouse_id {
                         Some(wid) => {
                             if wid != &old_warehouse_id {
+                                // 0.1: Mudança de depósito só para unidades em available, maintenance ou damaged
+                                if !matches!(
+                                    existing.status,
+                                    UnitStatus::Available | UnitStatus::Maintenance | UnitStatus::Damaged
+                                ) {
+                                    return Err(CoreError::Validation(format!(
+                                        "Mudança de depósito só é permitida para unidades com status 'available', 'maintenance' ou 'damaged'. Status atual: '{:?}'.",
+                                        existing.status
+                                    )));
+                                }
+
                                 let wh = stores
                                     .inventory()
                                     .find_warehouse_by_id(&session.tenant_id, wid)
