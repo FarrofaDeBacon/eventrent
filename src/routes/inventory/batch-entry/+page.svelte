@@ -112,7 +112,9 @@
   }
 
   async function updatePreview() {
-    if (!selectedModelId || quantity < 1) {
+    const numQty =
+      typeof quantity === "number" ? quantity : parseInt(String(quantity), 10);
+    if (!selectedModelId || isNaN(numQty) || numQty < 1) {
       previewResult = null;
       return;
     }
@@ -121,7 +123,7 @@
     try {
       const res = await repo.previewBatchUnits({
         equipment_model_id: selectedModelId,
-        quantity: Math.min(Math.max(1, quantity), 500),
+        quantity: Math.min(Math.max(1, numQty), 500),
         custom_label_pattern: customLabelPattern.trim() || undefined,
       });
       previewResult = res;
@@ -147,7 +149,9 @@
       toast.error("Selecione um depósito de destino.");
       return;
     }
-    if (quantity < 1 || quantity > 500) {
+    const numQty =
+      typeof quantity === "number" ? quantity : parseInt(String(quantity), 10);
+    if (isNaN(numQty) || numQty < 1 || numQty > 500) {
       toast.error("Quantidade deve ser entre 1 e 500 unidades.");
       return;
     }
@@ -172,7 +176,7 @@
       const res = await repo.createUnitBatch({
         equipment_model_id: selectedModelId,
         warehouse_id: selectedWarehouseId,
-        quantity,
+        quantity: numQty,
         custom_label_pattern: customLabelPattern.trim() || undefined,
         supplier_id: selectedSupplierId || undefined,
         invoice_number: invoiceNumber.trim() || undefined,
@@ -184,7 +188,7 @@
       });
 
       lastCreatedBatchId = res.id;
-      toast.success(`Lote de ${quantity} unidades criado com sucesso!`);
+      toast.success(`Lote de ${numQty} unidades criado com sucesso!`);
 
       // Recarregar lotes recentes
       recentBatches = await repo.listUnitBatches({ limit: 20 }).catch(() => []);

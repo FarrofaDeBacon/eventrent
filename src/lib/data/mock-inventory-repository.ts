@@ -503,6 +503,42 @@ export class MockInventoryRepository implements InventoryRepository {
       created_by: "usr_mock",
     };
     this.batches.push(batch);
+
+    // Criar as unidades correspondentes no mock para consistência
+    const startNum = this.units.length + 1;
+    for (let i = 0; i < input.quantity; i++) {
+      const seq = startNum + i;
+      const tag = `EQ${String(seq).padStart(6, "0")}`;
+      const serial = input.serial_numbers?.[i] ?? null;
+      this.units.push({
+        id: `unit_${Date.now()}_${i}`,
+        tenant_id: "tenant_default",
+        equipment_model_id: input.equipment_model_id,
+        warehouse_id: input.warehouse_id,
+        patrimony_tag: tag,
+        serial_number: serial,
+        status: "available",
+        physical_condition: "new",
+        notes: null,
+        acquisition_date: input.acquisition_date ?? null,
+        warranty_expires_at: input.warranty_expires_at ?? null,
+        acquisition_cost_cents: input.cost_price_cents ?? null,
+        supplier_id: input.supplier_id ?? null,
+        invoice_number: input.invoice_number ?? null,
+        origin: "own",
+        return_by: null,
+        usage_hours: 0,
+        location_note: null,
+        batch_id: batch.id,
+        container_id: null,
+        active: true,
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+        deleted_at: null,
+        created_by: "usr_mock",
+      });
+    }
+
     return { ...batch };
   }
 

@@ -150,6 +150,11 @@
     }
 
     formSubmitting = true;
+    const numCap =
+      typeof formCapacity === "number"
+        ? formCapacity
+        : parseInt(String(formCapacity), 10);
+    const validCap = isNaN(numCap) ? 0 : numCap;
     try {
       if (isEditing && editingId) {
         await repo.updateContainer(editingId, {
@@ -157,7 +162,7 @@
           code: formCode.trim(),
           name: formName.trim(),
           container_type: formType,
-          capacity: formCapacity,
+          capacity: validCap,
           current_warehouse_id: formWarehouseId,
           notes: formNotes.trim() || undefined,
         });
@@ -167,7 +172,7 @@
           code: formCode.trim(),
           name: formName.trim(),
           container_type: formType,
-          capacity: formCapacity,
+          capacity: validCap,
           current_warehouse_id: formWarehouseId,
           notes: formNotes.trim() || undefined,
         });
@@ -799,7 +804,11 @@
         </div>
 
         <div class="flex justify-end pt-3 border-t border-border">
-          <Button variant="outline" onclick={() => (manageUnitsOpen = false)}>
+          <Button
+            variant="outline"
+            onclick={() => (manageUnitsOpen = false)}
+            data-testid="btn-close-manage-units"
+          >
             Fechar
           </Button>
         </div>
