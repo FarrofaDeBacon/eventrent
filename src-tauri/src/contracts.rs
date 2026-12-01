@@ -1060,11 +1060,13 @@ fn sample_unit_batch_json() -> serde_json::Value {
     json!({
         "id": "018f0000-0000-7000-8000-000000000090",
         "tenant_id": "018f0000-0000-7000-8000-000000000001",
+        "request_id": "req-018f0000-batch-001",
         "equipment_model_id": "018f0000-0000-7000-8000-000000000050",
         "supplier_id": null,
         "invoice_number": "NF-9988",
         "acquisition_date": "2026-03-01",
         "warranty_expires_at": "2027-03-01",
+        "total_cost_cents": 500000,
         "cost_price_cents": 50000,
         "quantity": 10,
         "prefix_applied": "EQ",
@@ -1088,9 +1090,10 @@ fn sample_container_json() -> serde_json::Value {
     json!({
         "id": "018f0000-0000-7000-8000-000000000091",
         "tenant_id": "018f0000-0000-7000-8000-000000000001",
-        "code": "FC-001",
+        "code": "CASE-0001",
         "name": "Flight Case Microfones Sem Fio",
         "container_type": "flight_case",
+        "status": "active",
         "capacity": 8,
         "current_warehouse_id": "018f0000-0000-7000-8000-000000000080",
         "notes": "Case de alumínio reforçado com espuma interna",
@@ -1150,6 +1153,7 @@ fn sample_label_print_log_json() -> serde_json::Value {
         "template_id": "018f0000-0000-7000-8000-000000000092",
         "unit_ids_json": "[\"018f0000-0000-7000-8000-000000000081\"]",
         "batch_id": null,
+        "reprint_of": null,
         "total_printed": 1,
         "printed_by": "018f0000-0000-7000-8000-000000000002",
         "printed_at": "2026-11-20T10:00:00Z"

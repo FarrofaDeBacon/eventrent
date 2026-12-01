@@ -74,6 +74,11 @@
   let previewResult = $state<PreviewBatchResult | null>(null);
   let submitting = $state(false);
   let lastCreatedBatchId = $state<string | null>(null);
+  let pendingRequestId = $state(
+    typeof crypto !== "undefined" && "randomUUID" in crypto
+      ? crypto.randomUUID()
+      : `req-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+  );
 
   async function loadInitialData() {
     loading = true;
@@ -174,6 +179,7 @@
       }
 
       const res = await repo.createUnitBatch({
+        request_id: pendingRequestId,
         equipment_model_id: selectedModelId,
         warehouse_id: selectedWarehouseId,
         quantity: numQty,
@@ -182,12 +188,18 @@
         invoice_number: invoiceNumber.trim() || undefined,
         acquisition_date: acquisitionDate || undefined,
         warranty_expires_at: warrantyExpiresAt || undefined,
+        total_cost_cents:
+          costCents !== undefined ? costCents * numQty : undefined,
         cost_price_cents: costCents,
         serial_numbers: serials.length > 0 ? serials : undefined,
         notes: notes.trim() || undefined,
       });
 
       lastCreatedBatchId = res.id;
+      pendingRequestId =
+        typeof crypto !== "undefined" && "randomUUID" in crypto
+          ? crypto.randomUUID()
+          : `req-${Date.now()}-${Math.random().toString(36).slice(2)}`;
       toast.success(`Lote de ${numQty} unidades criado com sucesso!`);
 
       // Recarregar lotes recentes

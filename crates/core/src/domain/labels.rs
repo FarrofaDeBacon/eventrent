@@ -11,7 +11,103 @@ pub const MAX_CONTAINER_CODE_LEN: usize = 30;
 pub const MAX_CONTAINER_NAME_LEN: usize = 120;
 pub const MAX_TEMPLATE_NAME_LEN: usize = 120;
 pub const MAX_LABEL_PATTERN_LEN: usize = 100;
-pub const MAX_LABEL_CODE_LEN: usize = 20;
+pub const MAX_LABEL_CODE_LEN: usize = 8;
+pub const MAX_BATCH_QUANTITY: i64 = 500;
+pub const MAX_PRINT_LOG_UNIT_IDS: usize = 500;
+pub const DEFAULT_CONTAINER_COUNTER_KEY: &str = "CASE";
+
+/// Valida código curto de etiqueta (`label_code`): 1 a 8 caracteres ASCII maiúsculos e dígitos [A-Z0-9].
+pub fn validate_label_code(raw: &str) -> Result<String> {
+    let trimmed = raw.trim();
+    ensure_no_control_or_invisible_chars("label_code", trimmed)?;
+    if trimmed.is_empty() || trimmed.len() > MAX_LABEL_CODE_LEN {
+        return Err(CoreError::Validation(format!(
+            "Código curto de etiqueta (label_code) deve ter entre 1 e {MAX_LABEL_CODE_LEN} caracteres."
+        )));
+    }
+    if !trimmed
+        .bytes()
+        .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+    {
+        return Err(CoreError::Validation(format!(
+            "Código curto de etiqueta (label_code) inválido: '{trimmed}'. Use apenas letras maiúsculas (A-Z) e dígitos (0-9)."
+        )));
+    }
+    Ok(trimmed.to_string())
+}
+
+/// Valida etiqueta/código de contêiner: 1 a 30 caracteres [A-Z0-9-].
+pub fn validate_container_code(raw: &str) -> Result<String> {
+    let trimmed = raw.trim().to_uppercase();
+    ensure_no_control_or_invisible_chars("code", &trimmed)?;
+    if trimmed.is_empty() || trimmed.len() > MAX_CONTAINER_CODE_LEN {
+        return Err(CoreError::Validation(format!(
+            "Etiqueta do contêiner deve ter entre 1 e {MAX_CONTAINER_CODE_LEN} caracteres."
+        )));
+    }
+    if !trimmed
+        .bytes()
+        .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'-')
+    {
+        return Err(CoreError::Validation(format!(
+            "Etiqueta do contêiner inválida: '{trimmed}'. Use apenas letras maiúsculas, dígitos e hífen (-)."
+        )));
+    }
+    Ok(trimmed)
+}
+
+/// Divide o custo total de um lote (em centavos) entre `quantity` unidades com soma exata.
+/// O resto (`total_cost_cents % quantity`) é distribuído (+1 centavo) nas primeiras unidades.
+pub fn split_batch_cost_cents(total_cost_cents: i64, quantity: i64) -> Result<Vec<i64>> {
+    if total_cost_cents < 0 {
+        return Err(CoreError::Validation(
+            "Custo total do lote não pode ser negativo.".into(),
+        ));
+    }
+    if !(1..=MAX_BATCH_QUANTITY).contains(&quantity) {
+        return Err(CoreError::Validation(format!(
+            "Quantidade do lote deve estar entre 1 e {MAX_BATCH_QUANTITY}."
+        )));
+    }
+    let base = total_cost_cents / quantity;
+    let rem = total_cost_cents % quantity;
+    let mut result = Vec::with_capacity(quantity as usize);
+    for i in 0..quantity {
+        if i < rem {
+            result.push(base + 1);
+        } else {
+            result.push(base);
+        }
+    }
+    Ok(result)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ContainerStatus {
+    #[default]
+    Active,
+    Decommissioned,
+}
+
+impl ContainerStatus {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Active => "active",
+            Self::Decommissioned => "decommissioned",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Result<Self> {
+        match raw.trim().to_lowercase().as_str() {
+            "active" => Ok(Self::Active),
+            "decommissioned" => Ok(Self::Decommissioned),
+            other => Err(CoreError::Validation(format!(
+                "Status de contêiner inválido: '{other}'. Valores permitidos: active, decommissioned."
+            ))),
+        }
+    }
+}
 
 // ============================================================================
 // Enums
@@ -298,11 +394,13 @@ impl LabelPattern {
 pub struct UnitBatch {
     pub id: String,
     pub tenant_id: String,
+    pub request_id: String,
     pub equipment_model_id: String,
     pub supplier_id: Option<String>,
     pub invoice_number: Option<String>,
     pub acquisition_date: Option<String>,
     pub warranty_expires_at: Option<String>,
+    pub total_cost_cents: Option<i64>,
     pub cost_price_cents: Option<i64>,
     pub quantity: i64,
     pub prefix_applied: String,
@@ -321,9 +419,13 @@ pub struct UnitBatchDetails {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CreateUnitBatchInput {
+    pub request_id: String,
     pub equipment_model_id: String,
     pub warehouse_id: String,
     pub quantity: i64,
+    #[serde(default)]
+    pub total_cost_cents: Option<i64>,
+    #[serde(default)]
     pub cost_price_cents: Option<i64>,
     pub supplier_id: Option<String>,
     pub invoice_number: Option<String>,
@@ -331,6 +433,7 @@ pub struct CreateUnitBatchInput {
     pub warranty_expires_at: Option<String>,
     pub notes: Option<String>,
     pub physical_condition: Option<PhysicalCondition>,
+    #[serde(default, alias = "serial_numbers")]
     pub initial_serial_numbers: Option<Vec<String>>,
     pub custom_label_pattern: Option<String>,
     pub container_id: Option<String>,
@@ -377,6 +480,7 @@ pub struct EquipmentContainer {
     pub code: String,
     pub name: String,
     pub container_type: ContainerType,
+    pub status: ContainerStatus,
     pub capacity: i64,
     pub current_warehouse_id: String,
     pub notes: Option<String>,
@@ -402,7 +506,8 @@ pub struct EquipmentContainerWithCount {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CreateEquipmentContainerInput {
-    pub code: String,
+    #[serde(default)]
+    pub code: Option<String>,
     pub name: String,
     pub container_type: ContainerType,
     pub capacity: Option<i64>,
@@ -807,6 +912,7 @@ pub struct LabelPrintLog {
     pub template_id: Option<String>,
     pub unit_ids_json: String,
     pub batch_id: Option<String>,
+    pub reprint_of: Option<String>,
     pub total_printed: i64,
     pub printed_by: String,
     pub printed_at: String,
@@ -817,6 +923,8 @@ pub struct RecordLabelPrintLogInput {
     pub template_id: Option<String>,
     pub unit_ids: Vec<String>,
     pub batch_id: Option<String>,
+    #[serde(default)]
+    pub reprint_of: Option<String>,
     pub total_printed: i64,
 }
 

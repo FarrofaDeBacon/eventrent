@@ -557,6 +557,11 @@ pub trait InventoryStore: Send + Sync {
     // Lotes (Unit Batches)
     async fn create_unit_batch(&self, batch: &UnitBatch) -> Result<()>;
     async fn find_unit_batch_by_id(&self, tenant_id: &str, id: &str) -> Result<Option<UnitBatch>>;
+    async fn find_unit_batch_by_request_id(
+        &self,
+        tenant_id: &str,
+        request_id: &str,
+    ) -> Result<Option<UnitBatch>>;
     async fn list_unit_batches(
         &self,
         tenant_id: &str,
@@ -616,6 +621,11 @@ pub trait InventoryStore: Send + Sync {
 
     // Logs de Impressão (Label Print Logs)
     async fn record_label_print_log(&self, log: &LabelPrintLog) -> Result<()>;
+    async fn find_label_print_log_by_id(
+        &self,
+        tenant_id: &str,
+        id: &str,
+    ) -> Result<Option<LabelPrintLog>>;
     async fn list_label_print_logs(
         &self,
         tenant_id: &str,

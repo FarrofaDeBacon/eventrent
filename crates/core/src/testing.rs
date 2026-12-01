@@ -3206,6 +3206,13 @@ mod unit_tests {
             ) -> crate::error::Result<Option<crate::domain::UnitBatch>> {
                 unreachable!()
             }
+            async fn find_unit_batch_by_request_id(
+                &self,
+                _: &str,
+                _: &str,
+            ) -> crate::error::Result<Option<crate::domain::UnitBatch>> {
+                unreachable!()
+            }
             async fn list_unit_batches(
                 &self,
                 _: &str,
@@ -3314,6 +3321,13 @@ mod unit_tests {
                 &self,
                 _: &crate::domain::LabelPrintLog,
             ) -> crate::error::Result<()> {
+                unreachable!()
+            }
+            async fn find_label_print_log_by_id(
+                &self,
+                _: &str,
+                _: &str,
+            ) -> crate::error::Result<Option<crate::domain::LabelPrintLog>> {
                 unreachable!()
             }
             async fn list_label_print_logs(

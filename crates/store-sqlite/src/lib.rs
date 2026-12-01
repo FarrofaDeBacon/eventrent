@@ -7675,8 +7675,8 @@ mod tests {
 
         // 3. unit_batch
         sqlx::query(
-            "INSERT INTO unit_batch (id, tenant_id, equipment_model_id, quantity, prefix_applied, created_at, created_by)
-             VALUES ('batch_01', ?, 'mod_012', 10, 'ILU-', ?, ?)",
+            "INSERT INTO unit_batch (id, tenant_id, request_id, equipment_model_id, total_cost_cents, quantity, prefix_applied, created_at, created_by)
+             VALUES ('batch_01', ?, 'req_mig_01', 'mod_012', 100000, 10, 'ILU-', ?, ?)",
         )
         .bind(&tenant_id)
         .bind(&now)
@@ -7687,8 +7687,8 @@ mod tests {
 
         // Quantidade <= 0 deve falhar
         let batch_zero_err = sqlx::query(
-            "INSERT INTO unit_batch (id, tenant_id, equipment_model_id, quantity, prefix_applied, created_at, created_by)
-             VALUES ('batch_02', ?, 'mod_012', 0, 'ILU-', ?, ?)",
+            "INSERT INTO unit_batch (id, tenant_id, request_id, equipment_model_id, quantity, prefix_applied, created_at, created_by)
+             VALUES ('batch_02', ?, 'req_mig_02', 'mod_012', 0, 'ILU-', ?, ?)",
         )
         .bind(&tenant_id)
         .bind(&now)
@@ -7696,6 +7696,30 @@ mod tests {
         .execute(&pool)
         .await;
         assert!(batch_zero_err.is_err());
+
+        // Quantidade > 500 deve falhar pelo CHECK (1..=500)
+        let batch_over_err = sqlx::query(
+            "INSERT INTO unit_batch (id, tenant_id, request_id, equipment_model_id, quantity, prefix_applied, created_at, created_by)
+             VALUES ('batch_03', ?, 'req_mig_03', 'mod_012', 501, 'ILU-', ?, ?)",
+        )
+        .bind(&tenant_id)
+        .bind(&now)
+        .bind(user_id)
+        .execute(&pool)
+        .await;
+        assert!(batch_over_err.is_err());
+
+        // label_code inválido (minúsculas ou > 8 chars) deve falhar pelo CHECK
+        let bad_cat_code = sqlx::query(
+            "INSERT INTO equipment_category (id, tenant_id, name, name_normalized, label_code, created_at, updated_at)
+             VALUES ('cat_bad', ?, 'Invalida', 'invalida', 'ilu-bad!', ?, ?)",
+        )
+        .bind(&tenant_id)
+        .bind(&now)
+        .bind(&now)
+        .execute(&pool)
+        .await;
+        assert!(bad_cat_code.is_err());
 
         // 4. equipment_container e depósito padrão
         let wh = eventrent_core::ensure_default_inventory(&tenant_id, store.inventory.as_ref())
@@ -9403,10 +9427,12 @@ mod tests {
             .create_unit_batch(
                 &session,
                 &CreateUnitBatchInput {
+                    request_id: "req-task3-001".to_string(),
                     equipment_model_id: model_id.clone(),
                     warehouse_id: default_wh.id.clone(),
                     quantity: 3,
-                    cost_price_cents: Some(300000),
+                    total_cost_cents: Some(900000),
+                    cost_price_cents: None,
                     supplier_id: None,
                     invoice_number: Some("NF-9988".to_string()),
                     acquisition_date: None,
@@ -9464,7 +9490,7 @@ mod tests {
             .create_container(
                 &session,
                 &CreateEquipmentContainerInput {
-                    code: "CASE-01".to_string(),
+                    code: Some("CASE-01".to_string()),
                     name: "Flight Case Duplo MHS".to_string(),
                     container_type: ContainerType::FlightCase,
                     current_warehouse_id: default_wh.id.clone(),
@@ -9697,6 +9723,7 @@ mod tests {
                     template_id: Some(template.id.clone()),
                     unit_ids: vec![unit1_id.clone(), unit2_id.clone()],
                     batch_id: Some(batch.id.clone()),
+                    reprint_of: None,
                     total_printed: 2,
                 },
             )
@@ -9805,11 +9832,12 @@ mod tests {
             .unwrap();
 
             sqlx::query(
-                "INSERT INTO unit_batch (id, tenant_id, equipment_model_id, quantity, prefix_applied, created_at, created_by)
-                 VALUES (?, ?, ?, 2, 'EQ', ?, ?)",
+                "INSERT INTO unit_batch (id, tenant_id, request_id, equipment_model_id, quantity, prefix_applied, created_at, created_by)
+                 VALUES (?, ?, ?, ?, 2, 'EQ', ?, ?)",
             )
             .bind(format!("batch_{suffix}"))
             .bind(tid)
+            .bind(format!("req_r2_{suffix}"))
             .bind(format!("mod_{suffix}"))
             .bind(&now)
             .bind(format!("usr_{suffix}"))
@@ -9903,5 +9931,322 @@ mod tests {
             del_cont_err.is_err(),
             "ON DELETE RESTRICT deve impedir remoção física de equipment_container referenciado"
         );
+    }
+
+    #[tokio::test]
+    async fn test_r3_batch_idempotency_cost_splitting_container_auto_tag_and_format_checks() {
+        use eventrent_core::{
+            ContainerStatus, ContainerType, ControlMode, CreateCategoryInput,
+            CreateEquipmentContainerInput, CreateEquipmentModelInput, CreateUnitBatchInput,
+            EquipmentUnitFilter, PhysicalCondition, RecordLabelPrintLogInput, SessionInfo,
+            PERM_CATALOG_MANAGE, PERM_CATALOG_READ, PERM_FINANCE_READ, PERM_INVENTORY_MANAGE,
+            PERM_INVENTORY_READ,
+        };
+
+        let pool = init_memory_db().await.unwrap();
+        let store = SqliteStore::new(pool.clone()).into_bundle();
+        let tenant_id = ensure_default_tenant(store.tenants.as_ref(), store.branding.as_ref())
+            .await
+            .unwrap();
+        contract_system_roles(&store, &tenant_id).await;
+        let wh = eventrent_core::ensure_default_inventory(&tenant_id, store.inventory.as_ref())
+            .await
+            .unwrap();
+
+        let services = CoreServices::new(store.clone());
+        let user_id = Uuid::now_v7().to_string();
+        let now = Utc::now().to_rfc3339();
+        sqlx::query(
+            "INSERT INTO app_user (id, tenant_id, name, email, password_hash, role_id, active, created_at, updated_at)
+             VALUES (?, ?, 'Owner R3', 'owner.r3@local.test', 'hash', (SELECT id FROM role WHERE tenant_id = ? AND slug = 'owner'), 1, ?, ?)",
+        )
+        .bind(&user_id)
+        .bind(&tenant_id)
+        .bind(&tenant_id)
+        .bind(&now)
+        .bind(&now)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let session = SessionInfo {
+            user_id: user_id.clone(),
+            tenant_id: tenant_id.clone(),
+            name: "Owner R3".to_string(),
+            email: "owner.r3@local.test".to_string(),
+            role_id: "role_owner".to_string(),
+            role_name: "Proprietário".to_string(),
+            role_slug: "owner".to_string(),
+            permissions: vec![
+                PERM_CATALOG_READ.to_string(),
+                PERM_CATALOG_MANAGE.to_string(),
+                PERM_INVENTORY_READ.to_string(),
+                PERM_INVENTORY_MANAGE.to_string(),
+                PERM_FINANCE_READ.to_string(),
+                "finance:manage".to_string(),
+            ],
+            authenticated_at: now.clone(),
+            last_activity_at: now.clone(),
+            inactivity_timeout_minutes: 60,
+            auth_epoch: 1,
+        };
+
+        // 1. Validação de label_code (maiúsculas e dígitos, 1 a 8 caracteres)
+        let bad_code = services
+            .create_category(
+                &session,
+                &CreateCategoryInput {
+                    parent_id: None,
+                    name: "Cat Bad".to_string(),
+                    description: None,
+                    sort_order: 1,
+                    label_code: Some("abc123".to_string()), // minúscula rejeitada
+                    label_pattern: None,
+                    active: true,
+                },
+            )
+            .await;
+        assert!(bad_code.is_err(), "label_code minúsculo deve ser rejeitado");
+
+        let too_long = services
+            .create_category(
+                &session,
+                &CreateCategoryInput {
+                    parent_id: None,
+                    name: "Cat Long".to_string(),
+                    description: None,
+                    sort_order: 1,
+                    label_code: Some("ABCDEFGHI".to_string()), // 9 caracteres
+                    label_pattern: None,
+                    active: true,
+                },
+            )
+            .await;
+        assert!(
+            too_long.is_err(),
+            "label_code com > 8 chars deve ser rejeitado"
+        );
+
+        let cat = services
+            .create_category(
+                &session,
+                &CreateCategoryInput {
+                    parent_id: None,
+                    name: "Iluminação".to_string(),
+                    description: None,
+                    sort_order: 1,
+                    label_code: Some("PLI".to_string()),
+                    label_pattern: Some("{CAT}-{SEQ:4}".to_string()),
+                    active: true,
+                },
+            )
+            .await
+            .unwrap();
+
+        let model = services
+            .create_equipment_model(
+                &session,
+                &CreateEquipmentModelInput {
+                    category_id: cat.id.clone(),
+                    brand_id: None,
+                    name: "Par LED RGBWA".to_string(),
+                    model_code: Some("PAR18".to_string()),
+                    sku: None,
+                    ean: None,
+                    ncm: None,
+                    description: None,
+                    control_mode: ControlMode::Serialized,
+                    weight_kg: None,
+                    length_cm: None,
+                    width_cm: None,
+                    height_cm: None,
+                    power_watts: None,
+                    voltage: None,
+                    amperage: None,
+                    requires_case: true,
+                    units_per_case: Some(6),
+                    daily_rate_cents: Some(5000),
+                    replacement_value_cents: Some(50000),
+                    cost_price_cents: Some(33333),
+                    label_code: Some("PAR18".to_string()),
+                    label_pattern: None,
+                    active: true,
+                    attribute_values: vec![],
+                },
+            )
+            .await
+            .unwrap();
+        let model_id = model.model.id.clone();
+
+        // 2. Divisão exata do custo em centavos (1000 / 3 = 334, 333, 333) + Idempotência por request_id
+        let batch_input = CreateUnitBatchInput {
+            request_id: "req-idemp-cost-001".to_string(),
+            equipment_model_id: model_id.clone(),
+            warehouse_id: wh.id.clone(),
+            quantity: 3,
+            total_cost_cents: Some(1000),
+            cost_price_cents: None,
+            supplier_id: None,
+            invoice_number: Some("NF-1000".to_string()),
+            acquisition_date: Some("2026-06-01".to_string()),
+            warranty_expires_at: None,
+            notes: Some("Teste de divisão e idempotência".to_string()),
+            physical_condition: Some(PhysicalCondition::New),
+            initial_serial_numbers: None,
+            custom_label_pattern: None,
+            container_id: None,
+        };
+
+        let batch1 = services
+            .create_unit_batch(&session, &batch_input)
+            .await
+            .unwrap();
+        // Repetir com o MESMO request_id devolve exatamente o MESMO lote
+        let batch2 = services
+            .create_unit_batch(&session, &batch_input)
+            .await
+            .unwrap();
+        assert_eq!(batch1.id, batch2.id);
+        assert_eq!(batch1.total_cost_cents, Some(1000));
+
+        let units = services
+            .list_equipment_units(
+                &session,
+                &EquipmentUnitFilter {
+                    batch_id: Some(batch1.id.clone()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            units.items.len(),
+            3,
+            "Idempotência não deve criar unidades duplicadas"
+        );
+        let costs: Vec<i64> = units
+            .items
+            .iter()
+            .map(|u| u.unit.acquisition_cost_cents.unwrap())
+            .collect();
+        assert_eq!(costs, vec![334, 333, 333]);
+        assert_eq!(costs.iter().sum::<i64>(), 1000);
+
+        // 3. Contêiner com etiqueta automática pela chave padrão "CASE" + status active + rejeição de duplicata
+        let c1 = services
+            .create_container(
+                &session,
+                &CreateEquipmentContainerInput {
+                    code: None,
+                    name: "Case Par LED #1".to_string(),
+                    container_type: ContainerType::FlightCase,
+                    capacity: Some(6),
+                    current_warehouse_id: wh.id.clone(),
+                    notes: None,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(c1.code, "CASE-0001");
+        assert_eq!(c1.status, ContainerStatus::Active);
+
+        let c2 = services
+            .create_container(
+                &session,
+                &CreateEquipmentContainerInput {
+                    code: None,
+                    name: "Case Par LED #2".to_string(),
+                    container_type: ContainerType::FlightCase,
+                    capacity: Some(6),
+                    current_warehouse_id: wh.id.clone(),
+                    notes: None,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(c2.code, "CASE-0002");
+
+        // Etiqueta duplicada no contêiner deve falhar
+        let dup_container = services
+            .create_container(
+                &session,
+                &CreateEquipmentContainerInput {
+                    code: Some("CASE-0001".to_string()),
+                    name: "Case Duplicado".to_string(),
+                    container_type: ContainerType::FlightCase,
+                    capacity: Some(6),
+                    current_warehouse_id: wh.id.clone(),
+                    notes: None,
+                },
+            )
+            .await;
+        assert!(
+            dup_container.is_err(),
+            "Etiqueta duplicada de contêiner deve falhar"
+        );
+
+        // Etiqueta patrimonial duplicada em equipment_unit deve falhar no banco
+        let dup_unit_tag = sqlx::query(
+            "INSERT INTO equipment_unit (id, tenant_id, equipment_model_id, warehouse_id, patrimony_tag, created_at, updated_at)
+             VALUES ('unit_dup_tag', ?, ?, ?, 'PLI-0001', ?, ?)",
+        )
+        .bind(&tenant_id)
+        .bind(&model_id)
+        .bind(&wh.id)
+        .bind(&now)
+        .bind(&now)
+        .execute(&pool)
+        .await;
+        assert!(
+            dup_unit_tag.is_err(),
+            "Etiqueta patrimonial duplicada deve ser rejeitada pelo índice único parcial"
+        );
+
+        // 4. label_print_log: limite de 500 ids e coluna reprint_of
+        let too_many_ids: Vec<String> = (0..501).map(|i| format!("u_{i}")).collect();
+        let over_limit = services
+            .record_label_print_log(
+                &session,
+                &RecordLabelPrintLogInput {
+                    template_id: None,
+                    unit_ids: too_many_ids,
+                    batch_id: Some(batch1.id.clone()),
+                    reprint_of: None,
+                    total_printed: 500,
+                },
+            )
+            .await;
+        assert!(
+            over_limit.is_err(),
+            "Mais de 500 unit_ids no log de impressão deve ser rejeitado"
+        );
+
+        let log1 = services
+            .record_label_print_log(
+                &session,
+                &RecordLabelPrintLogInput {
+                    template_id: None,
+                    unit_ids: vec![units.items[0].unit.id.clone()],
+                    batch_id: Some(batch1.id.clone()),
+                    reprint_of: None,
+                    total_printed: 1,
+                },
+            )
+            .await
+            .unwrap();
+        let log2 = services
+            .record_label_print_log(
+                &session,
+                &RecordLabelPrintLogInput {
+                    template_id: None,
+                    unit_ids: vec![units.items[0].unit.id.clone()],
+                    batch_id: Some(batch1.id.clone()),
+                    reprint_of: Some(log1.id.clone()),
+                    total_printed: 1,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(log2.reprint_of.as_deref(), Some(log1.id.as_str()));
     }
 }

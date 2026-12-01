@@ -16,23 +16,29 @@ CREATE TABLE patrimony_counter (
 );
 
 -- 2. Padrões e Códigos de Etiqueta no Catálogo (equipment_category e equipment_model)
-ALTER TABLE equipment_category ADD COLUMN label_code TEXT;
-ALTER TABLE equipment_category ADD COLUMN label_pattern TEXT;
+ALTER TABLE equipment_category ADD COLUMN label_code TEXT
+    CHECK (label_code IS NULL OR (length(label_code) BETWEEN 1 AND 8 AND label_code = upper(label_code) AND label_code NOT GLOB '*[^A-Z0-9]*'));
+ALTER TABLE equipment_category ADD COLUMN label_pattern TEXT
+    CHECK (label_pattern IS NULL OR (length(trim(label_pattern)) BETWEEN 1 AND 100));
 
-ALTER TABLE equipment_model ADD COLUMN label_code TEXT;
-ALTER TABLE equipment_model ADD COLUMN label_pattern TEXT;
+ALTER TABLE equipment_model ADD COLUMN label_code TEXT
+    CHECK (label_code IS NULL OR (length(label_code) BETWEEN 1 AND 8 AND label_code = upper(label_code) AND label_code NOT GLOB '*[^A-Z0-9]*'));
+ALTER TABLE equipment_model ADD COLUMN label_pattern TEXT
+    CHECK (label_pattern IS NULL OR (length(trim(label_pattern)) BETWEEN 1 AND 100));
 
 -- 3. Lotes de Aquisição e Tombamento Massivo (unit_batch)
 CREATE TABLE unit_batch (
     id TEXT PRIMARY KEY NOT NULL,
     tenant_id TEXT NOT NULL,
+    request_id TEXT NOT NULL,
     equipment_model_id TEXT NOT NULL,
     supplier_id TEXT,
     invoice_number TEXT,
     acquisition_date TEXT,
     warranty_expires_at TEXT,
+    total_cost_cents INTEGER CHECK (total_cost_cents IS NULL OR total_cost_cents >= 0),
     cost_price_cents INTEGER CHECK (cost_price_cents IS NULL OR cost_price_cents >= 0),
-    quantity INTEGER NOT NULL CHECK (quantity > 0),
+    quantity INTEGER NOT NULL CHECK (quantity >= 1 AND quantity <= 500),
     prefix_applied TEXT NOT NULL,
     notes TEXT,
     created_at TEXT NOT NULL,
@@ -41,7 +47,8 @@ CREATE TABLE unit_batch (
     FOREIGN KEY (tenant_id, equipment_model_id) REFERENCES equipment_model(tenant_id, id) ON DELETE RESTRICT,
     FOREIGN KEY (tenant_id, supplier_id) REFERENCES customer(tenant_id, id) ON DELETE SET NULL,
     FOREIGN KEY (created_by) REFERENCES app_user(id) ON DELETE RESTRICT,
-    UNIQUE (tenant_id, id)
+    UNIQUE (tenant_id, id),
+    UNIQUE (tenant_id, request_id)
 );
 
 CREATE INDEX idx_unit_batch_tenant_model
@@ -54,6 +61,7 @@ CREATE TABLE equipment_container (
     code TEXT NOT NULL,
     name TEXT NOT NULL,
     container_type TEXT NOT NULL CHECK (container_type IN ('flight_case', 'rack', 'bag', 'pallet', 'custom')),
+    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'decommissioned')),
     capacity INTEGER NOT NULL DEFAULT 1 CHECK (capacity >= 1),
     current_warehouse_id TEXT NOT NULL,
     notes TEXT,
@@ -272,12 +280,14 @@ CREATE TABLE label_print_log (
     template_id TEXT,
     unit_ids_json TEXT NOT NULL,
     batch_id TEXT,
-    total_printed INTEGER NOT NULL CHECK (total_printed > 0),
+    reprint_of TEXT,
+    total_printed INTEGER NOT NULL CHECK (total_printed >= 1 AND total_printed <= 500),
     printed_by TEXT NOT NULL,
     printed_at TEXT NOT NULL,
     FOREIGN KEY (tenant_id) REFERENCES tenant(id) ON DELETE CASCADE,
     FOREIGN KEY (tenant_id, template_id) REFERENCES label_template(tenant_id, id) ON DELETE RESTRICT,
     FOREIGN KEY (tenant_id, batch_id) REFERENCES unit_batch(tenant_id, id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id, reprint_of) REFERENCES label_print_log(tenant_id, id) ON DELETE RESTRICT,
     FOREIGN KEY (printed_by) REFERENCES app_user(id) ON DELETE RESTRICT,
     UNIQUE (tenant_id, id)
 );

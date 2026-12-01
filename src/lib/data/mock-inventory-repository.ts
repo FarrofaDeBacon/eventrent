@@ -486,18 +486,38 @@ export class MockInventoryRepository implements InventoryRepository {
     };
   }
 
+  private containerSeq = 1;
+
   async createUnitBatch(input: CreateUnitBatchInput): Promise<UnitBatch> {
+    const existing = this.batches.find(
+      (b) => b.request_id === input.request_id,
+    );
+    if (existing) {
+      return { ...existing };
+    }
+
+    const totalCost =
+      input.total_cost_cents ??
+      (input.cost_price_cents !== null && input.cost_price_cents !== undefined
+        ? input.cost_price_cents * input.quantity
+        : null);
+    const baseCost =
+      totalCost !== null ? Math.floor(totalCost / input.quantity) : null;
+    const rem = totalCost !== null ? totalCost % input.quantity : 0;
+
     const batch: UnitBatch = {
       id: `batch_${Date.now()}`,
       tenant_id: "tenant_default",
+      request_id: input.request_id,
       equipment_model_id: input.equipment_model_id,
       supplier_id: input.supplier_id ?? null,
       invoice_number: input.invoice_number ?? null,
       acquisition_date: input.acquisition_date ?? null,
       warranty_expires_at: input.warranty_expires_at ?? null,
-      cost_price_cents: input.cost_price_cents ?? null,
+      total_cost_cents: totalCost,
+      cost_price_cents: baseCost,
       quantity: input.quantity,
-      prefix_applied: "EQ",
+      prefix_applied: input.custom_label_pattern ?? "EQ",
       notes: input.notes ?? null,
       created_at: new Date().toISOString(),
       created_by: "usr_mock",
@@ -510,6 +530,8 @@ export class MockInventoryRepository implements InventoryRepository {
       const seq = startNum + i;
       const tag = `EQ${String(seq).padStart(6, "0")}`;
       const serial = input.serial_numbers?.[i] ?? null;
+      const unitCost =
+        baseCost !== null ? (i < rem ? baseCost + 1 : baseCost) : null;
       this.units.push({
         id: `unit_${Date.now()}_${i}`,
         tenant_id: "tenant_default",
@@ -522,7 +544,7 @@ export class MockInventoryRepository implements InventoryRepository {
         notes: null,
         acquisition_date: input.acquisition_date ?? null,
         warranty_expires_at: input.warranty_expires_at ?? null,
-        acquisition_cost_cents: input.cost_price_cents ?? null,
+        acquisition_cost_cents: unitCost,
         supplier_id: input.supplier_id ?? null,
         invoice_number: input.invoice_number ?? null,
         origin: "own",
@@ -578,6 +600,7 @@ export class MockInventoryRepository implements InventoryRepository {
       code: "FC-001",
       name: "Flight Case Padrão",
       container_type: "flight_case",
+      status: "active",
       capacity: 10,
       current_warehouse_id: "wh_mock_01",
       notes: "Mock container",
@@ -592,13 +615,18 @@ export class MockInventoryRepository implements InventoryRepository {
   async createContainer(
     input: CreateEquipmentContainerInput,
   ): Promise<EquipmentContainer> {
+    const rawCode = input.code?.trim();
+    const code = rawCode
+      ? rawCode.toUpperCase()
+      : `CASE-${String(this.containerSeq++).padStart(4, "0")}`;
     const container: EquipmentContainer = {
       id: `cont_${Date.now()}`,
       tenant_id: "tenant_default",
-      code: input.code,
+      code,
       name: input.name,
       container_type: input.container_type,
-      capacity: input.capacity ?? 0,
+      status: "active",
+      capacity: input.capacity ?? 1,
       current_warehouse_id: input.current_warehouse_id,
       notes: input.notes ?? null,
       active: true,
@@ -812,12 +840,16 @@ export class MockInventoryRepository implements InventoryRepository {
   async recordLabelPrintLog(
     input: RecordLabelPrintLogInput,
   ): Promise<LabelPrintLog> {
+    if (input.unit_ids.length > 500 || input.total_printed > 500) {
+      throw new Error("Limite máximo de 500 etiquetas por registro.");
+    }
     const log: LabelPrintLog = {
       id: `log_${Date.now()}`,
       tenant_id: "tenant_default",
       template_id: input.template_id ?? null,
       unit_ids_json: JSON.stringify(input.unit_ids),
       batch_id: input.batch_id ?? null,
+      reprint_of: input.reprint_of ?? null,
       total_printed: input.total_printed,
       printed_by: "usr_mock",
       printed_at: new Date().toISOString(),

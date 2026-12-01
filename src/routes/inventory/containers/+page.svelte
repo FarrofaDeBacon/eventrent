@@ -140,8 +140,12 @@
   }
 
   async function handleSaveContainer() {
-    if (!formCode.trim() || !formName.trim()) {
-      toast.error("Código e nome do contêiner são obrigatórios.");
+    if (!formName.trim()) {
+      toast.error("Nome do contêiner é obrigatório.");
+      return;
+    }
+    if (isEditing && !formCode.trim()) {
+      toast.error("Código do contêiner é obrigatório ao editar.");
       return;
     }
     if (!formWarehouseId) {
@@ -169,7 +173,7 @@
         toast.success("Contêiner atualizado com sucesso!");
       } else {
         await repo.createContainer({
-          code: formCode.trim(),
+          code: formCode.trim() || undefined,
           name: formName.trim(),
           container_type: formType,
           capacity: validCap,

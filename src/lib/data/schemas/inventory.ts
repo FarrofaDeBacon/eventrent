@@ -263,13 +263,15 @@ export type StockMovementFilter = z.infer<typeof StockMovementFilterSchema>;
 export const UnitBatchSchema = z.object({
   id: z.string(),
   tenant_id: z.string(),
+  request_id: z.string(),
   equipment_model_id: z.string(),
   supplier_id: z.string().nullable().optional(),
   invoice_number: z.string().nullable().optional(),
   acquisition_date: z.string().nullable().optional(),
   warranty_expires_at: z.string().nullable().optional(),
+  total_cost_cents: z.number().int().nonnegative().nullable().optional(),
   cost_price_cents: z.number().int().nonnegative().nullable().optional(),
-  quantity: z.number().int().positive(),
+  quantity: z.number().int().min(1).max(500),
   prefix_applied: z.string().nullable().optional(),
   notes: z.string().nullable().optional(),
   created_at: z.string(),
@@ -287,6 +289,7 @@ export const UnitBatchDetailsSchema = z.object({
 export type UnitBatchDetails = z.infer<typeof UnitBatchDetailsSchema>;
 
 export const CreateUnitBatchInputSchema = z.object({
+  request_id: z.string().min(1, "Identificador de requisição é obrigatório"),
   equipment_model_id: z.string().min(1, "Modelo é obrigatório"),
   warehouse_id: z.string().min(1, "Depósito é obrigatório"),
   quantity: z
@@ -298,6 +301,7 @@ export const CreateUnitBatchInputSchema = z.object({
   invoice_number: z.string().nullable().optional(),
   acquisition_date: z.string().nullable().optional(),
   warranty_expires_at: z.string().nullable().optional(),
+  total_cost_cents: z.number().int().nonnegative().nullable().optional(),
   cost_price_cents: z.number().int().nonnegative().nullable().optional(),
   custom_label_pattern: z.string().nullable().optional(),
   serial_numbers: z.array(z.string()).optional(),
@@ -350,12 +354,16 @@ export const ContainerTypeSchema = z.enum([
 ]);
 export type ContainerType = z.infer<typeof ContainerTypeSchema>;
 
+export const ContainerStatusSchema = z.enum(["active", "decommissioned"]);
+export type ContainerStatus = z.infer<typeof ContainerStatusSchema>;
+
 export const EquipmentContainerSchema = z.object({
   id: z.string(),
   tenant_id: z.string(),
   code: z.string(),
   name: z.string(),
   container_type: ContainerTypeSchema,
+  status: ContainerStatusSchema.default("active"),
   capacity: z.number().int().nonnegative(),
   current_warehouse_id: z.string(),
   notes: z.string().nullable().optional(),
@@ -377,7 +385,7 @@ export type EquipmentContainerWithCount = z.infer<
 >;
 
 export const CreateEquipmentContainerInputSchema = z.object({
-  code: z.string().min(1, "Código do contêiner é obrigatório"),
+  code: z.string().nullable().optional(),
   name: z.string().min(1, "Nome do contêiner é obrigatório"),
   container_type: ContainerTypeSchema,
   capacity: z.number().int().nonnegative().optional(),
@@ -545,7 +553,8 @@ export const LabelPrintLogSchema = z.object({
   template_id: z.string().nullable().optional(),
   unit_ids_json: z.string(),
   batch_id: z.string().nullable().optional(),
-  total_printed: z.number().int().nonnegative(),
+  reprint_of: z.string().nullable().optional(),
+  total_printed: z.number().int().min(1).max(500),
   printed_by: z.string(),
   printed_at: z.string(),
 });
@@ -553,9 +562,10 @@ export type LabelPrintLog = z.infer<typeof LabelPrintLogSchema>;
 
 export const RecordLabelPrintLogInputSchema = z.object({
   template_id: z.string().nullable().optional(),
-  unit_ids: z.array(z.string()),
+  unit_ids: z.array(z.string()).max(500),
   batch_id: z.string().nullable().optional(),
-  total_printed: z.number().int().positive(),
+  reprint_of: z.string().nullable().optional(),
+  total_printed: z.number().int().min(1).max(500),
 });
 export type RecordLabelPrintLogInput = z.infer<
   typeof RecordLabelPrintLogInputSchema

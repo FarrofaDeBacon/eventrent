@@ -1,12 +1,12 @@
 use async_trait::async_trait;
 use chrono::Utc;
 use eventrent_core::{
-    calculate_stock_balance_effect, format_patrimony_tag, BarcodeType, ContainerType, CoreError,
-    EquipmentContainer, EquipmentContainerWithCount, EquipmentUnit, EquipmentUnitDetails,
-    EquipmentUnitFilter, EquipmentUnitListPage, InventoryStore, LabelPrintLog, LabelTemplate,
-    MediaType, PhysicalCondition, Result, StockBalance, StockMovement, StockMovementFilter,
-    StockMovementType, UnitBatch, UnitBatchDetails, UnitBatchFilter, UnitOrigin, UnitStatus,
-    Warehouse,
+    calculate_stock_balance_effect, format_patrimony_tag, BarcodeType, ContainerStatus,
+    ContainerType, CoreError, EquipmentContainer, EquipmentContainerWithCount, EquipmentUnit,
+    EquipmentUnitDetails, EquipmentUnitFilter, EquipmentUnitListPage, InventoryStore,
+    LabelPrintLog, LabelTemplate, MediaType, PhysicalCondition, Result, StockBalance,
+    StockMovement, StockMovementFilter, StockMovementType, UnitBatch, UnitBatchDetails,
+    UnitBatchFilter, UnitOrigin, UnitStatus, Warehouse,
 };
 use sqlx::{QueryBuilder, Row, Sqlite};
 use uuid::Uuid;
@@ -75,11 +75,13 @@ fn parse_unit_batch_row(row: &sqlx::sqlite::SqliteRow) -> UnitBatch {
     UnitBatch {
         id: row.get("id"),
         tenant_id: row.get("tenant_id"),
+        request_id: row.get("request_id"),
         equipment_model_id: row.get("equipment_model_id"),
         supplier_id: row.get("supplier_id"),
         invoice_number: row.get("invoice_number"),
         acquisition_date: row.get("acquisition_date"),
         warranty_expires_at: row.get("warranty_expires_at"),
+        total_cost_cents: row.get("total_cost_cents"),
         cost_price_cents: row.get("cost_price_cents"),
         quantity: row.get("quantity"),
         prefix_applied: row.get("prefix_applied"),
@@ -92,12 +94,15 @@ fn parse_unit_batch_row(row: &sqlx::sqlite::SqliteRow) -> UnitBatch {
 fn parse_equipment_container_row(row: &sqlx::sqlite::SqliteRow) -> Result<EquipmentContainer> {
     let type_raw: String = row.get("container_type");
     let container_type = ContainerType::parse(&type_raw)?;
+    let status_raw: String = row.get("status");
+    let status = ContainerStatus::parse(&status_raw)?;
     Ok(EquipmentContainer {
         id: row.get("id"),
         tenant_id: row.get("tenant_id"),
         code: row.get("code"),
         name: row.get("name"),
         container_type,
+        status,
         capacity: row.get("capacity"),
         current_warehouse_id: row.get("current_warehouse_id"),
         notes: row.get("notes"),
@@ -155,6 +160,7 @@ fn parse_label_print_log_row(row: &sqlx::sqlite::SqliteRow) -> Result<LabelPrint
         template_id: row.get("template_id"),
         unit_ids_json: row.get("unit_ids_json"),
         batch_id: row.get("batch_id"),
+        reprint_of: row.get("reprint_of"),
         total_printed: row.get("total_printed"),
         printed_by: row.get("printed_by"),
         printed_at: row.get("printed_at"),
@@ -1017,19 +1023,21 @@ impl InventoryStore for SqliteStore {
         let query = sqlx::query(
             r#"
             INSERT INTO unit_batch (
-                id, tenant_id, equipment_model_id, supplier_id, invoice_number,
-                acquisition_date, warranty_expires_at, cost_price_cents, quantity,
+                id, tenant_id, request_id, equipment_model_id, supplier_id, invoice_number,
+                acquisition_date, warranty_expires_at, total_cost_cents, cost_price_cents, quantity,
                 prefix_applied, notes, created_at, created_by
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             "#,
         )
         .bind(&batch.id)
         .bind(&batch.tenant_id)
+        .bind(&batch.request_id)
         .bind(&batch.equipment_model_id)
         .bind(&batch.supplier_id)
         .bind(&batch.invoice_number)
         .bind(&batch.acquisition_date)
         .bind(&batch.warranty_expires_at)
+        .bind(batch.total_cost_cents)
         .bind(batch.cost_price_cents)
         .bind(batch.quantity)
         .bind(&batch.prefix_applied)
@@ -1044,6 +1052,19 @@ impl InventoryStore for SqliteStore {
         let query = sqlx::query("SELECT * FROM unit_batch WHERE tenant_id = ? AND id = ?")
             .bind(tenant_id)
             .bind(id);
+
+        let maybe_row = self.fetch_optional(query).await?;
+        Ok(maybe_row.map(|r| parse_unit_batch_row(&r)))
+    }
+
+    async fn find_unit_batch_by_request_id(
+        &self,
+        tenant_id: &str,
+        request_id: &str,
+    ) -> Result<Option<UnitBatch>> {
+        let query = sqlx::query("SELECT * FROM unit_batch WHERE tenant_id = ? AND request_id = ?")
+            .bind(tenant_id)
+            .bind(request_id);
 
         let maybe_row = self.fetch_optional(query).await?;
         Ok(maybe_row.map(|r| parse_unit_batch_row(&r)))
@@ -1116,8 +1137,8 @@ impl InventoryStore for SqliteStore {
         let query = sqlx::query(
             r#"
             INSERT INTO equipment_container (
-                id, tenant_id, code, name, container_type, capacity, current_warehouse_id, notes, active, created_at, updated_at, deleted_at, created_by
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                id, tenant_id, code, name, container_type, status, capacity, current_warehouse_id, notes, active, created_at, updated_at, deleted_at, created_by
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             "#,
         )
         .bind(&container.id)
@@ -1125,6 +1146,7 @@ impl InventoryStore for SqliteStore {
         .bind(&container.code)
         .bind(&container.name)
         .bind(container.container_type.as_str())
+        .bind(container.status.as_str())
         .bind(container.capacity)
         .bind(&container.current_warehouse_id)
         .bind(&container.notes)
@@ -1141,13 +1163,14 @@ impl InventoryStore for SqliteStore {
         let query = sqlx::query(
             r#"
             UPDATE equipment_container
-            SET code = ?, name = ?, container_type = ?, capacity = ?, current_warehouse_id = ?, notes = ?, active = ?, updated_at = ?
+            SET code = ?, name = ?, container_type = ?, status = ?, capacity = ?, current_warehouse_id = ?, notes = ?, active = ?, updated_at = ?
             WHERE tenant_id = ? AND id = ? AND deleted_at IS NULL
             "#,
         )
         .bind(&container.code)
         .bind(&container.name)
         .bind(container.container_type.as_str())
+        .bind(container.status.as_str())
         .bind(container.capacity)
         .bind(&container.current_warehouse_id)
         .bind(&container.notes)
@@ -1169,7 +1192,7 @@ impl InventoryStore for SqliteStore {
     async fn delete_container(&self, tenant_id: &str, id: &str) -> Result<()> {
         let now = Utc::now().to_rfc3339();
         let query = sqlx::query(
-            "UPDATE equipment_container SET deleted_at = ?, updated_at = ? WHERE tenant_id = ? AND id = ? AND deleted_at IS NULL",
+            "UPDATE equipment_container SET status = 'decommissioned', active = 0, deleted_at = ?, updated_at = ? WHERE tenant_id = ? AND id = ? AND deleted_at IS NULL",
         )
         .bind(&now)
         .bind(&now)
@@ -1512,9 +1535,9 @@ impl InventoryStore for SqliteStore {
         let query = sqlx::query(
             r#"
             INSERT INTO label_print_log (
-                id, tenant_id, template_id, unit_ids_json, batch_id,
+                id, tenant_id, template_id, unit_ids_json, batch_id, reprint_of,
                 total_printed, printed_by, printed_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             "#,
         )
         .bind(&log.id)
@@ -1522,11 +1545,27 @@ impl InventoryStore for SqliteStore {
         .bind(&log.template_id)
         .bind(&log.unit_ids_json)
         .bind(&log.batch_id)
+        .bind(&log.reprint_of)
         .bind(log.total_printed)
         .bind(&log.printed_by)
         .bind(&log.printed_at);
 
         self.execute(query).await.map(|_| ())
+    }
+
+    async fn find_label_print_log_by_id(
+        &self,
+        tenant_id: &str,
+        id: &str,
+    ) -> Result<Option<LabelPrintLog>> {
+        let query = sqlx::query("SELECT * FROM label_print_log WHERE tenant_id = ? AND id = ?")
+            .bind(tenant_id)
+            .bind(id);
+        let maybe_row = self.fetch_optional(query).await?;
+        match maybe_row {
+            Some(r) => parse_label_print_log_row(&r).map(Some),
+            None => Ok(None),
+        }
     }
 
     async fn list_label_print_logs(

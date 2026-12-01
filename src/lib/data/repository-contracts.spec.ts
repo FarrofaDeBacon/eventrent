@@ -1512,6 +1512,7 @@ describe("R3 / Tarefa 0.3 — Contratos Reais Rust ↔ TypeScript e Cobertura do
       const fix = getFixture("create_unit_batch");
       mockedInvoke.mockResolvedValueOnce(fix.sample_output);
       const input = {
+        request_id: "req-batch-001",
         equipment_model_id: "mod_01",
         warehouse_id: "wh_01",
         quantity: 5,
