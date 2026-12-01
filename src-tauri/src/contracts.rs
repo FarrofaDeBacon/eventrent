@@ -1123,7 +1123,18 @@ fn sample_label_template_json() -> serde_json::Value {
         "include_logo": true,
         "include_model_name": true,
         "include_serial_number": true,
-        "custom_css": null,
+        "layout_fields": [
+            {
+                "field": "patrimony_tag",
+                "x_mm": 2.0,
+                "y_mm": 18.0,
+                "width_mm": 46.0,
+                "height_mm": 6.0,
+                "font_size_pt": 10.0,
+                "align": "center",
+                "bold": true
+            }
+        ],
         "is_default": true,
         "active": true,
         "created_at": "2026-11-20T10:00:00Z",

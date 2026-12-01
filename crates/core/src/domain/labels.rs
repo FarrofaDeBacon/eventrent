@@ -436,7 +436,289 @@ pub struct AssignUnitToContainerInput {
 
 // ============================================================================
 // Modelos de Domínio: Modelos de Etiquetas (LabelTemplate)
+// Lista fechada de campos — sem HTML livre, sem CSS livre, sem URL (R1)
 // ============================================================================
+
+pub const MIN_LABEL_DIMENSION_MM: f64 = 10.0;
+pub const MAX_LABEL_DIMENSION_MM: f64 = 300.0;
+pub const MIN_LABEL_FONT_PT: f64 = 4.0;
+pub const MAX_LABEL_FONT_PT: f64 = 48.0;
+pub const MAX_LAYOUT_FIELDS: usize = 30;
+
+/// Lista fechada de campos permitidos em um modelo de etiqueta.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LabelFieldName {
+    PatrimonyTag,
+    ModelName,
+    CategoryName,
+    SerialNumber,
+    CompanyName,
+    CompanyLogo,
+    QrCode,
+    Barcode,
+    ContainerCode,
+    BatchCode,
+}
+
+/// Alinhamento de texto permitido para campos da etiqueta.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum LabelTextAlign {
+    #[default]
+    Left,
+    Center,
+    Right,
+}
+
+/// Campo estruturado do layout da etiqueta (sem HTML ou CSS arbitrário).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LabelLayoutField {
+    pub field: LabelFieldName,
+    pub x_mm: f64,
+    pub y_mm: f64,
+    pub width_mm: f64,
+    pub height_mm: f64,
+    pub font_size_pt: f64,
+    #[serde(default)]
+    pub align: LabelTextAlign,
+    #[serde(default)]
+    pub bold: bool,
+}
+
+const FORBIDDEN_LABEL_TOKENS: &[&str] = &[
+    "<script",
+    "</script",
+    "<iframe",
+    "<object",
+    "<embed",
+    "<svg",
+    "<img",
+    "<style",
+    "<link",
+    "url(",
+    "javascript:",
+    "vbscript:",
+    "data:",
+    "@import",
+    "expression(",
+    "onerror=",
+    "onload=",
+];
+
+/// Rejeita qualquer tentativa de injeção HTML, CSS livre ou URL em textos de modelo de etiqueta.
+pub fn validate_safe_label_text(field_name: &str, value: &str) -> Result<()> {
+    ensure_no_control_or_invisible_chars(field_name, value)?;
+    let lower = value.to_lowercase();
+    for token in FORBIDDEN_LABEL_TOKENS {
+        if lower.contains(token) {
+            return Err(CoreError::Validation(format!(
+                "O campo '{field_name}' contém conteúdo proibido ('{token}'). HTML, CSS livre e URLs não são permitidos."
+            )));
+        }
+    }
+    if value.contains('<') || value.contains('>') {
+        return Err(CoreError::Validation(format!(
+            "O campo '{field_name}' não pode conter marcação HTML ('<' ou '>')."
+        )));
+    }
+    Ok(())
+}
+
+/// Valida dimensões físicas e grade de um modelo de etiqueta (10 mm a 300 mm).
+#[allow(clippy::too_many_arguments)]
+pub fn validate_label_template_dimensions(
+    width_mm: f64,
+    height_mm: f64,
+    columns: i64,
+    rows: i64,
+    horizontal_pitch_mm: Option<f64>,
+    vertical_pitch_mm: Option<f64>,
+    top_margin_mm: f64,
+    left_margin_mm: f64,
+) -> Result<()> {
+    if !width_mm.is_finite()
+        || !(MIN_LABEL_DIMENSION_MM..=MAX_LABEL_DIMENSION_MM).contains(&width_mm)
+    {
+        return Err(CoreError::Validation(format!(
+            "Largura da etiqueta deve estar entre {MIN_LABEL_DIMENSION_MM} e {MAX_LABEL_DIMENSION_MM} mm (recebido: {width_mm})."
+        )));
+    }
+    if !height_mm.is_finite()
+        || !(MIN_LABEL_DIMENSION_MM..=MAX_LABEL_DIMENSION_MM).contains(&height_mm)
+    {
+        return Err(CoreError::Validation(format!(
+            "Altura da etiqueta deve estar entre {MIN_LABEL_DIMENSION_MM} e {MAX_LABEL_DIMENSION_MM} mm (recebido: {height_mm})."
+        )));
+    }
+    if !(1..=20).contains(&columns) {
+        return Err(CoreError::Validation(format!(
+            "Número de colunas deve estar entre 1 e 20 (recebido: {columns})."
+        )));
+    }
+    if !(1..=50).contains(&rows) {
+        return Err(CoreError::Validation(format!(
+            "Número de linhas deve estar entre 1 e 50 (recebido: {rows})."
+        )));
+    }
+    if !top_margin_mm.is_finite() || !(0.0..=100.0).contains(&top_margin_mm) {
+        return Err(CoreError::Validation(format!(
+            "Margem superior deve estar entre 0 e 100 mm (recebido: {top_margin_mm})."
+        )));
+    }
+    if !left_margin_mm.is_finite() || !(0.0..=100.0).contains(&left_margin_mm) {
+        return Err(CoreError::Validation(format!(
+            "Margem esquerda deve estar entre 0 e 100 mm (recebido: {left_margin_mm})."
+        )));
+    }
+    if let Some(hp) = horizontal_pitch_mm {
+        if !hp.is_finite() || hp <= 0.0 || hp > MAX_LABEL_DIMENSION_MM {
+            return Err(CoreError::Validation(format!(
+                "Passo horizontal inválido: {hp} mm."
+            )));
+        }
+    }
+    if let Some(vp) = vertical_pitch_mm {
+        if !vp.is_finite() || vp <= 0.0 || vp > MAX_LABEL_DIMENSION_MM {
+            return Err(CoreError::Validation(format!(
+                "Passo vertical inválido: {vp} mm."
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Valida os campos de layout de uma etiqueta contra a lista fechada e faixas físicas/tipográficas.
+pub fn validate_layout_fields(
+    fields: &[LabelLayoutField],
+    label_width_mm: f64,
+    label_height_mm: f64,
+) -> Result<()> {
+    if fields.len() > MAX_LAYOUT_FIELDS {
+        return Err(CoreError::Validation(format!(
+            "Um modelo de etiqueta não pode conter mais de {MAX_LAYOUT_FIELDS} campos."
+        )));
+    }
+    for (idx, f) in fields.iter().enumerate() {
+        if !f.x_mm.is_finite() || f.x_mm < 0.0 || f.x_mm > label_width_mm {
+            return Err(CoreError::Validation(format!(
+                "Campo #{idx}: posição x_mm ({}) fora dos limites da etiqueta (0..={label_width_mm} mm).",
+                f.x_mm
+            )));
+        }
+        if !f.y_mm.is_finite() || f.y_mm < 0.0 || f.y_mm > label_height_mm {
+            return Err(CoreError::Validation(format!(
+                "Campo #{idx}: posição y_mm ({}) fora dos limites da etiqueta (0..={label_height_mm} mm).",
+                f.y_mm
+            )));
+        }
+        if !f.width_mm.is_finite() || f.width_mm <= 0.0 || f.width_mm > label_width_mm {
+            return Err(CoreError::Validation(format!(
+                "Campo #{idx}: largura width_mm ({}) fora da faixa válida (0 < w <= {label_width_mm} mm).",
+                f.width_mm
+            )));
+        }
+        if !f.height_mm.is_finite() || f.height_mm <= 0.0 || f.height_mm > label_height_mm {
+            return Err(CoreError::Validation(format!(
+                "Campo #{idx}: altura height_mm ({}) fora da faixa válida (0 < h <= {label_height_mm} mm).",
+                f.height_mm
+            )));
+        }
+        if !f.font_size_pt.is_finite()
+            || !(MIN_LABEL_FONT_PT..=MAX_LABEL_FONT_PT).contains(&f.font_size_pt)
+        {
+            return Err(CoreError::Validation(format!(
+                "Campo #{idx}: tamanho de fonte ({} pt) deve estar entre {MIN_LABEL_FONT_PT} e {MAX_LABEL_FONT_PT} pt.",
+                f.font_size_pt
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Analisa e valida um JSON de layout de etiqueta rejeitando HTML, CSS livre, URLs e campos desconhecidos.
+pub fn parse_and_validate_layout_fields_json(
+    raw_json: &str,
+    label_width_mm: f64,
+    label_height_mm: f64,
+) -> Result<Vec<LabelLayoutField>> {
+    let lower = raw_json.to_lowercase();
+    for token in FORBIDDEN_LABEL_TOKENS {
+        if lower.contains(token) {
+            return Err(CoreError::Validation(format!(
+                "Layout de etiqueta rejeitado por conter padrão proibido ('{token}')."
+            )));
+        }
+    }
+    let fields: Vec<LabelLayoutField> = serde_json::from_str(raw_json).map_err(|e| {
+        CoreError::Validation(format!(
+            "Layout de etiqueta inválido (apenas campos da lista fechada são permitidos): {e}"
+        ))
+    })?;
+    validate_layout_fields(&fields, label_width_mm, label_height_mm)?;
+    Ok(fields)
+}
+
+/// Gera campos padrão seguros para uma etiqueta com as dimensões informadas.
+pub fn default_layout_fields(width_mm: f64, height_mm: f64) -> Vec<LabelLayoutField> {
+    let inner_w = (width_mm - 4.0).max(6.0);
+    let qr_size = (height_mm * 0.5).clamp(8.0, 20.0).min(width_mm - 4.0);
+    let code_x = (qr_size + 4.0).min(width_mm - 4.0);
+    let code_w = (width_mm - code_x - 2.0).max(6.0).min(width_mm);
+    vec![
+        LabelLayoutField {
+            field: LabelFieldName::CompanyName,
+            x_mm: 2.0,
+            y_mm: 1.5,
+            width_mm: inner_w * 0.5,
+            height_mm: 4.0_f64.min(height_mm),
+            font_size_pt: 7.0,
+            align: LabelTextAlign::Left,
+            bold: true,
+        },
+        LabelLayoutField {
+            field: LabelFieldName::ModelName,
+            x_mm: (2.0 + inner_w * 0.5).min(width_mm),
+            y_mm: 1.5,
+            width_mm: (inner_w * 0.5).min(width_mm),
+            height_mm: 4.0_f64.min(height_mm),
+            font_size_pt: 6.5,
+            align: LabelTextAlign::Right,
+            bold: false,
+        },
+        LabelLayoutField {
+            field: LabelFieldName::QrCode,
+            x_mm: 2.0,
+            y_mm: 6.5_f64.min(height_mm),
+            width_mm: qr_size,
+            height_mm: qr_size.min(height_mm),
+            font_size_pt: 6.0,
+            align: LabelTextAlign::Center,
+            bold: false,
+        },
+        LabelLayoutField {
+            field: LabelFieldName::Barcode,
+            x_mm: code_x,
+            y_mm: 6.5_f64.min(height_mm),
+            width_mm: code_w,
+            height_mm: (height_mm * 0.35).clamp(5.0, 14.0).min(height_mm),
+            font_size_pt: 6.0,
+            align: LabelTextAlign::Center,
+            bold: false,
+        },
+        LabelLayoutField {
+            field: LabelFieldName::PatrimonyTag,
+            x_mm: code_x,
+            y_mm: (height_mm * 0.65).min(height_mm),
+            width_mm: code_w,
+            height_mm: 5.0_f64.min(height_mm),
+            font_size_pt: 9.0,
+            align: LabelTextAlign::Center,
+            bold: true,
+        },
+    ]
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LabelTemplate {
@@ -459,7 +741,7 @@ pub struct LabelTemplate {
     pub include_logo: bool,
     pub include_model_name: bool,
     pub include_serial_number: bool,
-    pub custom_css: Option<String>,
+    pub layout_fields: Vec<LabelLayoutField>,
     pub is_default: bool,
     pub active: bool,
     pub created_at: String,
@@ -486,7 +768,7 @@ pub struct CreateLabelTemplateInput {
     pub include_logo: Option<bool>,
     pub include_model_name: Option<bool>,
     pub include_serial_number: Option<bool>,
-    pub custom_css: Option<String>,
+    pub layout_fields: Option<Vec<LabelLayoutField>>,
     pub is_default: Option<bool>,
 }
 
@@ -510,7 +792,7 @@ pub struct UpdateLabelTemplateInput {
     pub include_logo: Option<bool>,
     pub include_model_name: Option<bool>,
     pub include_serial_number: Option<bool>,
-    pub custom_css: Option<String>,
+    pub layout_fields: Option<Vec<LabelLayoutField>>,
     pub is_default: Option<bool>,
 }
 
@@ -700,5 +982,91 @@ mod tests {
         assert_eq!(canonical, "eventrent://unit/t1/u1?tag=EQ000042");
         let svg_canonical = generate_qr_code_svg(&canonical).unwrap();
         assert!(svg_canonical.contains("<svg"));
+    }
+
+    #[test]
+    fn test_label_template_rejects_injection_and_out_of_range() {
+        // Rejeição de injeção HTML, CSS livre e URL em textos
+        assert!(validate_safe_label_text("name", "<script>alert(1)</script>").is_err());
+        assert!(validate_safe_label_text("name", "Etiqueta url(https://evil.test/x)").is_err());
+        assert!(validate_safe_label_text("description", "javascript:alert(1)").is_err());
+        assert!(validate_safe_label_text("description", "@import url('evil.css')").is_err());
+        assert!(validate_safe_label_text("name", "<b>bold</b>").is_err());
+        assert!(validate_safe_label_text("name", "Rolo Térmico 50x30 mm").is_ok());
+
+        // Rejeição em JSON de layout para padrões proibidos e campos fora da lista fechada
+        assert!(parse_and_validate_layout_fields_json(
+            r#"[{"field":"<script>","x_mm":1,"y_mm":1,"width_mm":10,"height_mm":5,"font_size_pt":10}]"#,
+            50.0,
+            30.0
+        )
+        .is_err());
+        assert!(parse_and_validate_layout_fields_json(
+            r#"[{"field":"patrimony_tag","custom_css":"background:url(http://x)","x_mm":1,"y_mm":1,"width_mm":10,"height_mm":5,"font_size_pt":10}]"#,
+            50.0,
+            30.0
+        )
+        .is_err());
+        assert!(parse_and_validate_layout_fields_json(
+            r#"[{"field":"patrimony_tag","extra":"@import 'x.css'","x_mm":1,"y_mm":1,"width_mm":10,"height_mm":5,"font_size_pt":10}]"#,
+            50.0,
+            30.0
+        )
+        .is_err());
+        assert!(parse_and_validate_layout_fields_json(
+            r#"[{"field":"raw_html","x_mm":1,"y_mm":1,"width_mm":10,"height_mm":5,"font_size_pt":10}]"#,
+            50.0,
+            30.0
+        )
+        .is_err());
+
+        // Rejeição de tamanho de fonte fora de [4, 48] pt
+        let small_font = vec![LabelLayoutField {
+            field: LabelFieldName::PatrimonyTag,
+            x_mm: 2.0,
+            y_mm: 2.0,
+            width_mm: 20.0,
+            height_mm: 8.0,
+            font_size_pt: 3.5,
+            align: LabelTextAlign::Center,
+            bold: true,
+        }];
+        assert!(validate_layout_fields(&small_font, 50.0, 30.0).is_err());
+
+        let huge_font = vec![LabelLayoutField {
+            field: LabelFieldName::PatrimonyTag,
+            x_mm: 2.0,
+            y_mm: 2.0,
+            width_mm: 20.0,
+            height_mm: 8.0,
+            font_size_pt: 48.5,
+            align: LabelTextAlign::Center,
+            bold: true,
+        }];
+        assert!(validate_layout_fields(&huge_font, 50.0, 30.0).is_err());
+
+        // Rejeição de posição/dimensão fora de faixa
+        let out_of_bounds = vec![LabelLayoutField {
+            field: LabelFieldName::ModelName,
+            x_mm: 55.0,
+            y_mm: 2.0,
+            width_mm: 20.0,
+            height_mm: 8.0,
+            font_size_pt: 10.0,
+            align: LabelTextAlign::Left,
+            bold: false,
+        }];
+        assert!(validate_layout_fields(&out_of_bounds, 50.0, 30.0).is_err());
+
+        // Dimensões do template fora de [10, 300] mm
+        assert!(validate_label_template_dimensions(9.0, 30.0, 1, 1, None, None, 0.0, 0.0).is_err());
+        assert!(
+            validate_label_template_dimensions(50.0, 301.0, 1, 1, None, None, 0.0, 0.0).is_err()
+        );
+        assert!(validate_label_template_dimensions(50.0, 30.0, 1, 1, None, None, 0.0, 0.0).is_ok());
+
+        // Layout padrão válido
+        let defaults = default_layout_fields(50.0, 30.0);
+        assert!(validate_layout_fields(&defaults, 50.0, 30.0).is_ok());
     }
 }

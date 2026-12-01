@@ -2231,6 +2231,39 @@ impl CoreServices {
                 "Nome do modelo de etiqueta é obrigatório.".to_string(),
             ));
         }
+        if name.chars().count() > MAX_TEMPLATE_NAME_LEN {
+            return Err(CoreError::Validation(format!(
+                "Nome do modelo de etiqueta não pode exceder {MAX_TEMPLATE_NAME_LEN} caracteres."
+            )));
+        }
+        validate_safe_label_text("name", &name)?;
+        if let Some(ref desc) = input.description {
+            validate_safe_label_text("description", desc)?;
+        }
+
+        let columns = input.columns.unwrap_or(1);
+        let rows = input.rows.unwrap_or(1);
+        let top_margin_mm = input.top_margin_mm.unwrap_or(0.0);
+        let left_margin_mm = input.left_margin_mm.unwrap_or(0.0);
+
+        validate_label_template_dimensions(
+            input.width_mm,
+            input.height_mm,
+            columns,
+            rows,
+            input.horizontal_pitch_mm,
+            input.vertical_pitch_mm,
+            top_margin_mm,
+            left_margin_mm,
+        )?;
+
+        let layout_fields = match &input.layout_fields {
+            Some(fields) => {
+                validate_layout_fields(fields, input.width_mm, input.height_mm)?;
+                fields.clone()
+            }
+            None => default_layout_fields(input.width_mm, input.height_mm),
+        };
 
         let now = Utc::now().to_rfc3339();
         let template = LabelTemplate {
@@ -2241,19 +2274,19 @@ impl CoreServices {
             media_type: input.media_type,
             width_mm: input.width_mm,
             height_mm: input.height_mm,
-            columns: input.columns.unwrap_or(1).max(1),
-            rows: input.rows.unwrap_or(1).max(1),
+            columns,
+            rows,
             horizontal_pitch_mm: input.horizontal_pitch_mm,
             vertical_pitch_mm: input.vertical_pitch_mm,
-            top_margin_mm: input.top_margin_mm.unwrap_or(0.0),
-            left_margin_mm: input.left_margin_mm.unwrap_or(0.0),
+            top_margin_mm,
+            left_margin_mm,
             include_barcode: input.include_barcode.unwrap_or(true),
             barcode_type: input.barcode_type.unwrap_or(BarcodeType::Code128),
             include_qr: input.include_qr.unwrap_or(true),
             include_logo: input.include_logo.unwrap_or(false),
             include_model_name: input.include_model_name.unwrap_or(true),
             include_serial_number: input.include_serial_number.unwrap_or(true),
-            custom_css: input.custom_css.clone(),
+            layout_fields,
             is_default: input.is_default.unwrap_or(false),
             active: true,
             created_at: now.clone(),
@@ -2286,6 +2319,22 @@ impl CoreServices {
         input: &UpdateLabelTemplateInput,
     ) -> Result<LabelTemplate> {
         self.check_session_and_permission(session, PERM_INVENTORY_MANAGE)?;
+        let name = input.name.trim().to_string();
+        if name.is_empty() {
+            return Err(CoreError::Validation(
+                "Nome do modelo de etiqueta é obrigatório.".to_string(),
+            ));
+        }
+        if name.chars().count() > MAX_TEMPLATE_NAME_LEN {
+            return Err(CoreError::Validation(format!(
+                "Nome do modelo de etiqueta não pode exceder {MAX_TEMPLATE_NAME_LEN} caracteres."
+            )));
+        }
+        validate_safe_label_text("name", &name)?;
+        if let Some(ref desc) = input.description {
+            validate_safe_label_text("description", desc)?;
+        }
+
         let existing = self
             .stores
             .inventory
@@ -2299,21 +2348,50 @@ impl CoreServices {
             return Err(CoreError::Conflict("O modelo de etiqueta foi alterado por outro usuário. Recarregue os dados e tente novamente.".to_string()));
         }
 
+        let columns = input.columns.unwrap_or(existing.columns);
+        let rows = input.rows.unwrap_or(existing.rows);
+        let horizontal_pitch_mm = input.horizontal_pitch_mm.or(existing.horizontal_pitch_mm);
+        let vertical_pitch_mm = input.vertical_pitch_mm.or(existing.vertical_pitch_mm);
+        let top_margin_mm = input.top_margin_mm.unwrap_or(existing.top_margin_mm);
+        let left_margin_mm = input.left_margin_mm.unwrap_or(existing.left_margin_mm);
+
+        validate_label_template_dimensions(
+            input.width_mm,
+            input.height_mm,
+            columns,
+            rows,
+            horizontal_pitch_mm,
+            vertical_pitch_mm,
+            top_margin_mm,
+            left_margin_mm,
+        )?;
+
+        let layout_fields = match &input.layout_fields {
+            Some(fields) => {
+                validate_layout_fields(fields, input.width_mm, input.height_mm)?;
+                fields.clone()
+            }
+            None => {
+                validate_layout_fields(&existing.layout_fields, input.width_mm, input.height_mm)?;
+                existing.layout_fields
+            }
+        };
+
         let now = Utc::now().to_rfc3339();
         let updated = LabelTemplate {
             id: existing.id,
             tenant_id: existing.tenant_id,
-            name: input.name.trim().to_string(),
+            name,
             description: input.description.clone().or(existing.description),
             media_type: input.media_type,
             width_mm: input.width_mm,
             height_mm: input.height_mm,
-            columns: input.columns.unwrap_or(existing.columns).max(1),
-            rows: input.rows.unwrap_or(existing.rows).max(1),
-            horizontal_pitch_mm: input.horizontal_pitch_mm.or(existing.horizontal_pitch_mm),
-            vertical_pitch_mm: input.vertical_pitch_mm.or(existing.vertical_pitch_mm),
-            top_margin_mm: input.top_margin_mm.unwrap_or(existing.top_margin_mm),
-            left_margin_mm: input.left_margin_mm.unwrap_or(existing.left_margin_mm),
+            columns,
+            rows,
+            horizontal_pitch_mm,
+            vertical_pitch_mm,
+            top_margin_mm,
+            left_margin_mm,
             include_barcode: input.include_barcode.unwrap_or(existing.include_barcode),
             barcode_type: input.barcode_type.unwrap_or(existing.barcode_type),
             include_qr: input.include_qr.unwrap_or(existing.include_qr),
@@ -2324,7 +2402,7 @@ impl CoreServices {
             include_serial_number: input
                 .include_serial_number
                 .unwrap_or(existing.include_serial_number),
-            custom_css: input.custom_css.clone().or(existing.custom_css),
+            layout_fields,
             is_default: input.is_default.unwrap_or(existing.is_default),
             active: existing.active,
             created_at: existing.created_at,

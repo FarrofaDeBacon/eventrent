@@ -428,16 +428,47 @@ export type MediaType = z.infer<typeof MediaTypeSchema>;
 export const BarcodeTypeSchema = z.enum(["code128", "none"]);
 export type BarcodeType = z.infer<typeof BarcodeTypeSchema>;
 
+export const LabelFieldNameSchema = z.enum([
+  "patrimony_tag",
+  "model_name",
+  "category_name",
+  "serial_number",
+  "company_name",
+  "company_logo",
+  "qr_code",
+  "barcode",
+  "container_code",
+  "batch_code",
+]);
+export type LabelFieldName = z.infer<typeof LabelFieldNameSchema>;
+
+export const LabelTextAlignSchema = z.enum(["left", "center", "right"]);
+export type LabelTextAlign = z.infer<typeof LabelTextAlignSchema>;
+
+export const LabelLayoutFieldSchema = z
+  .object({
+    field: LabelFieldNameSchema,
+    x_mm: z.number().nonnegative(),
+    y_mm: z.number().nonnegative(),
+    width_mm: z.number().positive(),
+    height_mm: z.number().positive(),
+    font_size_pt: z.number().min(4).max(48),
+    align: LabelTextAlignSchema.default("left"),
+    bold: z.boolean().default(false),
+  })
+  .strict();
+export type LabelLayoutField = z.infer<typeof LabelLayoutFieldSchema>;
+
 export const LabelTemplateSchema = z.object({
   id: z.string(),
   tenant_id: z.string(),
   name: z.string(),
   description: z.string().nullable().optional(),
   media_type: MediaTypeSchema,
-  width_mm: z.number().positive(),
-  height_mm: z.number().positive(),
-  columns: z.number().int().positive(),
-  rows: z.number().int().positive(),
+  width_mm: z.number().min(10).max(300),
+  height_mm: z.number().min(10).max(300),
+  columns: z.number().int().min(1).max(20),
+  rows: z.number().int().min(1).max(50),
   horizontal_pitch_mm: z.number().nullable().optional(),
   vertical_pitch_mm: z.number().nullable().optional(),
   top_margin_mm: z.number().nonnegative(),
@@ -448,7 +479,7 @@ export const LabelTemplateSchema = z.object({
   include_logo: z.boolean(),
   include_model_name: z.boolean(),
   include_serial_number: z.boolean(),
-  custom_css: z.string().nullable().optional(),
+  layout_fields: z.array(LabelLayoutFieldSchema),
   is_default: z.boolean(),
   active: z.boolean(),
   created_at: z.string(),
@@ -461,10 +492,10 @@ export const CreateLabelTemplateInputSchema = z.object({
   name: z.string().min(1, "Nome do modelo é obrigatório"),
   description: z.string().nullable().optional(),
   media_type: MediaTypeSchema,
-  width_mm: z.number().positive("Largura deve ser positiva"),
-  height_mm: z.number().positive("Altura deve ser positiva"),
-  columns: z.number().int().positive().optional(),
-  rows: z.number().int().positive().optional(),
+  width_mm: z.number().min(10).max(300),
+  height_mm: z.number().min(10).max(300),
+  columns: z.number().int().min(1).max(20).optional(),
+  rows: z.number().int().min(1).max(50).optional(),
   horizontal_pitch_mm: z.number().optional(),
   vertical_pitch_mm: z.number().optional(),
   top_margin_mm: z.number().nonnegative().optional(),
@@ -475,7 +506,7 @@ export const CreateLabelTemplateInputSchema = z.object({
   include_logo: z.boolean().optional(),
   include_model_name: z.boolean().optional(),
   include_serial_number: z.boolean().optional(),
-  custom_css: z.string().nullable().optional(),
+  layout_fields: z.array(LabelLayoutFieldSchema).optional(),
   is_default: z.boolean().optional(),
 });
 export type CreateLabelTemplateInput = z.infer<
@@ -487,10 +518,10 @@ export const UpdateLabelTemplateInputSchema = z.object({
   name: z.string().min(1),
   description: z.string().nullable().optional(),
   media_type: MediaTypeSchema,
-  width_mm: z.number().positive(),
-  height_mm: z.number().positive(),
-  columns: z.number().int().positive().optional(),
-  rows: z.number().int().positive().optional(),
+  width_mm: z.number().min(10).max(300),
+  height_mm: z.number().min(10).max(300),
+  columns: z.number().int().min(1).max(20).optional(),
+  rows: z.number().int().min(1).max(50).optional(),
   horizontal_pitch_mm: z.number().optional(),
   vertical_pitch_mm: z.number().optional(),
   top_margin_mm: z.number().nonnegative().optional(),
@@ -501,7 +532,7 @@ export const UpdateLabelTemplateInputSchema = z.object({
   include_logo: z.boolean().optional(),
   include_model_name: z.boolean().optional(),
   include_serial_number: z.boolean().optional(),
-  custom_css: z.string().nullable().optional(),
+  layout_fields: z.array(LabelLayoutFieldSchema).optional(),
   is_default: z.boolean().optional(),
 });
 export type UpdateLabelTemplateInput = z.infer<

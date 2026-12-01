@@ -114,14 +114,19 @@ fn parse_label_template_row(row: &sqlx::sqlite::SqliteRow) -> Result<LabelTempla
     let media_type = MediaType::parse(&media_raw)?;
     let barcode_raw: String = row.get("barcode_type");
     let barcode_type = BarcodeType::parse(&barcode_raw)?;
+    let width_mm: f64 = row.get("width_mm");
+    let height_mm: f64 = row.get("height_mm");
+    let layout_raw: String = row.get("layout_fields_json");
+    let layout_fields =
+        eventrent_core::parse_and_validate_layout_fields_json(&layout_raw, width_mm, height_mm)?;
     Ok(LabelTemplate {
         id: row.get("id"),
         tenant_id: row.get("tenant_id"),
         name: row.get("name"),
         description: row.get("description"),
         media_type,
-        width_mm: row.get("width_mm"),
-        height_mm: row.get("height_mm"),
+        width_mm,
+        height_mm,
         columns: row.get("columns"),
         rows: row.get("rows"),
         horizontal_pitch_mm: row.get("horizontal_pitch_mm"),
@@ -134,7 +139,7 @@ fn parse_label_template_row(row: &sqlx::sqlite::SqliteRow) -> Result<LabelTempla
         include_logo: row.get::<i64, _>("include_logo") != 0,
         include_model_name: row.get::<i64, _>("include_model_name") != 0,
         include_serial_number: row.get::<i64, _>("include_serial_number") != 0,
-        custom_css: row.get("custom_css"),
+        layout_fields,
         is_default: row.get::<i64, _>("is_default") != 0,
         active: row.get::<i64, _>("active") != 0,
         created_at: row.get("created_at"),
@@ -1357,13 +1362,16 @@ impl InventoryStore for SqliteStore {
     // ==========================================
 
     async fn create_label_template(&self, template: &LabelTemplate) -> Result<()> {
+        let layout_fields_json = serde_json::to_string(&template.layout_fields).map_err(|e| {
+            CoreError::Validation(format!("Falha ao serializar campos de layout: {e}"))
+        })?;
         let query = sqlx::query(
             r#"
             INSERT INTO label_template (
                 id, tenant_id, name, description, media_type, width_mm, height_mm, columns, rows,
                 horizontal_pitch_mm, vertical_pitch_mm, top_margin_mm, left_margin_mm,
                 include_barcode, barcode_type, include_qr, include_logo, include_model_name,
-                include_serial_number, custom_css, is_default, active, created_at, updated_at, deleted_at
+                include_serial_number, layout_fields_json, is_default, active, created_at, updated_at, deleted_at
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             "#,
         )
@@ -1386,7 +1394,7 @@ impl InventoryStore for SqliteStore {
         .bind(if template.include_logo { 1i64 } else { 0i64 })
         .bind(if template.include_model_name { 1i64 } else { 0i64 })
         .bind(if template.include_serial_number { 1i64 } else { 0i64 })
-        .bind(&template.custom_css)
+        .bind(&layout_fields_json)
         .bind(if template.is_default { 1i64 } else { 0i64 })
         .bind(if template.active { 1i64 } else { 0i64 })
         .bind(&template.created_at)
@@ -1397,13 +1405,16 @@ impl InventoryStore for SqliteStore {
     }
 
     async fn update_label_template(&self, template: &LabelTemplate) -> Result<()> {
+        let layout_fields_json = serde_json::to_string(&template.layout_fields).map_err(|e| {
+            CoreError::Validation(format!("Falha ao serializar campos de layout: {e}"))
+        })?;
         let query = sqlx::query(
             r#"
             UPDATE label_template
             SET name = ?, description = ?, media_type = ?, width_mm = ?, height_mm = ?, columns = ?, rows = ?,
                 horizontal_pitch_mm = ?, vertical_pitch_mm = ?, top_margin_mm = ?, left_margin_mm = ?,
                 include_barcode = ?, barcode_type = ?, include_qr = ?, include_logo = ?,
-                include_model_name = ?, include_serial_number = ?, custom_css = ?, is_default = ?, active = ?, updated_at = ?
+                include_model_name = ?, include_serial_number = ?, layout_fields_json = ?, is_default = ?, active = ?, updated_at = ?
             WHERE tenant_id = ? AND id = ? AND deleted_at IS NULL
             "#,
         )
@@ -1424,7 +1435,7 @@ impl InventoryStore for SqliteStore {
         .bind(if template.include_logo { 1i64 } else { 0i64 })
         .bind(if template.include_model_name { 1i64 } else { 0i64 })
         .bind(if template.include_serial_number { 1i64 } else { 0i64 })
-        .bind(&template.custom_css)
+        .bind(&layout_fields_json)
         .bind(if template.is_default { 1i64 } else { 0i64 })
         .bind(if template.active { 1i64 } else { 0i64 })
         .bind(&template.updated_at)

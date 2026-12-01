@@ -704,7 +704,18 @@ export class MockInventoryRepository implements InventoryRepository {
       include_logo: true,
       include_model_name: true,
       include_serial_number: true,
-      custom_css: null,
+      layout_fields: [
+        {
+          field: "patrimony_tag",
+          x_mm: 2,
+          y_mm: 18,
+          width_mm: 46,
+          height_mm: 6,
+          font_size_pt: 10,
+          align: "center",
+          bold: true,
+        },
+      ],
       is_default: true,
       active: true,
       created_at: "2026-11-20T10:00:00Z",
@@ -738,7 +749,7 @@ export class MockInventoryRepository implements InventoryRepository {
       include_logo: input.include_logo ?? true,
       include_model_name: input.include_model_name ?? true,
       include_serial_number: input.include_serial_number ?? true,
-      custom_css: input.custom_css ?? null,
+      layout_fields: input.layout_fields ?? [],
       is_default: input.is_default ?? false,
       active: true,
       created_at: new Date().toISOString(),
@@ -772,7 +783,7 @@ export class MockInventoryRepository implements InventoryRepository {
     t.include_logo = input.include_logo ?? true;
     t.include_model_name = input.include_model_name ?? true;
     t.include_serial_number = input.include_serial_number ?? true;
-    t.custom_css = input.custom_css ?? null;
+    t.layout_fields = input.layout_fields ?? t.layout_fields;
     if (input.is_default !== undefined) t.is_default = input.is_default;
     t.updated_at = new Date().toISOString();
     return { ...t };

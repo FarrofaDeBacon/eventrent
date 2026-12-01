@@ -9600,12 +9600,95 @@ mod tests {
                     include_logo: Some(false),
                     include_model_name: Some(true),
                     include_serial_number: Some(true),
-                    custom_css: None,
+                    layout_fields: None,
                     is_default: Some(true),
                 },
             )
             .await
             .unwrap();
+        assert!(
+            !template.layout_fields.is_empty(),
+            "Layout padrão seguro deve ser preenchido automaticamente"
+        );
+
+        // R1: Rejeição no serviço para injeção HTML/CSS/URL e valores fora de faixa
+        for bad_name in [
+            "<script>alert(1)</script>",
+            "url(https://evil.test/x)",
+            "javascript:alert(1)",
+            "@import 'evil.css'",
+        ] {
+            let err = services
+                .create_label_template(
+                    &session,
+                    &CreateLabelTemplateInput {
+                        name: bad_name.to_string(),
+                        description: None,
+                        media_type: MediaType::Roll,
+                        width_mm: 50.0,
+                        height_mm: 30.0,
+                        columns: Some(1),
+                        rows: Some(1),
+                        horizontal_pitch_mm: None,
+                        vertical_pitch_mm: None,
+                        top_margin_mm: Some(0.0),
+                        left_margin_mm: Some(0.0),
+                        include_barcode: Some(true),
+                        barcode_type: Some(BarcodeType::Code128),
+                        include_qr: Some(true),
+                        include_logo: Some(false),
+                        include_model_name: Some(true),
+                        include_serial_number: Some(true),
+                        layout_fields: None,
+                        is_default: Some(false),
+                    },
+                )
+                .await;
+            assert!(
+                err.is_err(),
+                "Template com texto malicioso '{bad_name}' deveria ser rejeitado"
+            );
+        }
+
+        let bad_font_err = services
+            .create_label_template(
+                &session,
+                &CreateLabelTemplateInput {
+                    name: "Fonte Invalida".to_string(),
+                    description: None,
+                    media_type: MediaType::Roll,
+                    width_mm: 50.0,
+                    height_mm: 30.0,
+                    columns: Some(1),
+                    rows: Some(1),
+                    horizontal_pitch_mm: None,
+                    vertical_pitch_mm: None,
+                    top_margin_mm: Some(0.0),
+                    left_margin_mm: Some(0.0),
+                    include_barcode: Some(true),
+                    barcode_type: Some(BarcodeType::Code128),
+                    include_qr: Some(true),
+                    include_logo: Some(false),
+                    include_model_name: Some(true),
+                    include_serial_number: Some(true),
+                    layout_fields: Some(vec![eventrent_core::LabelLayoutField {
+                        field: eventrent_core::LabelFieldName::PatrimonyTag,
+                        x_mm: 2.0,
+                        y_mm: 2.0,
+                        width_mm: 20.0,
+                        height_mm: 6.0,
+                        font_size_pt: 60.0,
+                        align: eventrent_core::LabelTextAlign::Center,
+                        bold: true,
+                    }]),
+                    is_default: Some(false),
+                },
+            )
+            .await;
+        assert!(
+            bad_font_err.is_err(),
+            "Fonte acima de 48 pt deve ser rejeitada"
+        );
 
         let print_log = services
             .record_label_print_log(
