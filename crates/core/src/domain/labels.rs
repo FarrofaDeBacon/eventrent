@@ -968,18 +968,38 @@ pub fn generate_qr_code_svg(payload: &str) -> Result<String> {
     let code = QrCode::with_error_correction_level(trimmed.as_bytes(), EcLevel::M)
         .map_err(|e| CoreError::Validation(format!("Falha ao gerar QR Code: {e}")))?;
 
-    let svg_str = code.render::<svg::Color>().min_dimensions(120, 120).build();
+    let svg_str = code
+        .render::<svg::Color>()
+        .quiet_zone(true)
+        .module_dimensions(4, 4)
+        .build();
 
     Ok(svg_str)
 }
 
-/// Constrói o payload canônico para QR Code de unidade patrimonial conforme ADR-0020.
-/// Padrão: eventrent://unit/{tenant_id}/{unit_id}?tag={patrimony_tag}
-pub fn build_canonical_qr_payload(tenant_id: &str, unit_id: &str, patrimony_tag: &str) -> String {
-    format!(
-        "eventrent://unit/{}/{unit_id}?tag={patrimony_tag}",
-        tenant_id.trim()
-    )
+/// Retorna a matriz booleana canônica (dimensão, módulos escuros em row-major) para o QR Code ECC M.
+pub fn generate_qr_code_matrix(payload: &str) -> Result<(usize, Vec<bool>)> {
+    let trimmed = payload.trim();
+    if trimmed.is_empty() {
+        return Err(CoreError::Validation(
+            "Payload para QR Code não pode ser vazio.".into(),
+        ));
+    }
+    let code = QrCode::with_error_correction_level(trimmed.as_bytes(), EcLevel::M)
+        .map_err(|e| CoreError::Validation(format!("Falha ao gerar matriz QR Code: {e}")))?;
+    let width = code.width();
+    let modules: Vec<bool> = code
+        .to_colors()
+        .into_iter()
+        .map(|c| c == qrcode::Color::Dark)
+        .collect();
+    Ok((width, modules))
+}
+
+/// Constrói o payload canônico para QR Code de etiqueta patrimonial conforme ADR-0019 / ADR-0020.
+/// Conteúdo exato: `"ER1:<etiqueta>"` (sem dado pessoal nem financeiro).
+pub fn build_canonical_qr_payload(patrimony_tag: &str) -> String {
+    format!("ER1:{}", patrimony_tag.trim())
 }
 
 // ============================================================================
@@ -1097,22 +1117,87 @@ mod tests {
     }
 
     #[test]
-    fn test_generate_qr_code_svg_validity_and_ecc_m() {
-        let payload = "eventrent://unit/tenant-1/unit-123?tag=EQ000001";
-        let svg = generate_qr_code_svg(payload).expect("should generate valid QR code svg");
-        assert!(svg.contains("<svg"), "must contain <svg tag");
-        assert!(svg.contains("</svg>"), "must contain </svg> closing tag");
-        assert!(svg.contains("viewBox"), "must contain viewBox attribute");
+    fn test_qr_code_er1_payload_matrix_and_svg_verification() {
+        // Payload canônico exato: "ER1:<etiqueta>" (sem dado pessoal nem financeiro)
+        let payload = build_canonical_qr_payload("EQ000001");
+        assert_eq!(payload, "ER1:EQ000001");
+        assert_eq!(build_canonical_qr_payload("PLI-0001"), "ER1:PLI-0001");
+        assert_eq!(build_canonical_qr_payload("CASE-0001"), "ER1:CASE-0001");
 
-        // Empty payload error
+        // Valida rejeição de payload vazio
         assert!(generate_qr_code_svg("").is_err());
         assert!(generate_qr_code_svg("   ").is_err());
 
-        // Canonical payload builder
-        let canonical = build_canonical_qr_payload("t1", "u1", "EQ000042");
-        assert_eq!(canonical, "eventrent://unit/t1/u1?tag=EQ000042");
-        let svg_canonical = generate_qr_code_svg(&canonical).unwrap();
-        assert!(svg_canonical.contains("<svg"));
+        // Matriz de referência ISO/IEC 18004 (Version 1-M = 21x21 módulos) para "ER1:EQ000001"
+        let (width, ref_matrix) =
+            generate_qr_code_matrix(&payload).expect("deve gerar matriz de referência");
+        assert_eq!(
+            width, 21,
+            "ER1:EQ000001 (12 bytes) em ECC M deve produzir QR Version 1 (21x21)"
+        );
+        assert_eq!(ref_matrix.len(), width * width);
+
+        // Verifica os 3 padrões localizadores 7x7 (top-left, top-right, bottom-left)
+        let assert_finder_7x7 = |ox: usize, oy: usize| {
+            for dy in 0..7 {
+                for dx in 0..7 {
+                    let expected_dark = dx == 0
+                        || dx == 6
+                        || dy == 0
+                        || dy == 6
+                        || ((2..=4).contains(&dx) && (2..=4).contains(&dy));
+                    let actual = ref_matrix[(oy + dy) * width + (ox + dx)];
+                    assert_eq!(
+                        actual,
+                        expected_dark,
+                        "Divergência no finder pattern em ({}, {})",
+                        ox + dx,
+                        oy + dy
+                    );
+                }
+            }
+        };
+        assert_finder_7x7(0, 0);
+        assert_finder_7x7(width - 7, 0);
+        assert_finder_7x7(0, width - 7);
+
+        // Gera SVG e reconstrói a matriz decodificando todos os comandos "M<x> <y>h<w>v<h>" do <path>
+        let svg = generate_qr_code_svg(&payload).expect("deve gerar SVG de QR Code");
+        assert!(svg.contains("<svg"));
+        assert!(svg.contains("</svg>"));
+        assert!(svg.contains("viewBox=\"0 0 116 116\"")); // (21 + 4*2 quiet zone) * 4px = 116
+
+        let path_start = svg.find("d=\"").expect("SVG deve conter atributo d=") + 3;
+        let path_end = svg[path_start..]
+            .find('"')
+            .expect("Atributo d= deve ser fechado")
+            + path_start;
+        let path_data = &svg[path_start..path_end];
+
+        // Quiet zone padrão da crate qrcode é 4 módulos; module_dimensions é 4x4 => offset = 16px, step = 4px
+        let mut decoded_matrix = vec![false; width * width];
+        for segment in path_data.split('M').skip(1) {
+            let mut coords_and_rest = segment.split('h');
+            let coords = coords_and_rest.next().unwrap().trim();
+            let mut xy = coords.split_whitespace();
+            let px: usize = xy.next().unwrap().parse().unwrap();
+            let py: usize = xy.next().unwrap().parse().unwrap();
+            let h_rest = coords_and_rest.next().unwrap();
+            let run_px: usize = h_rest.split('v').next().unwrap().parse().unwrap();
+
+            let mx = (px - 16) / 4;
+            let my = (py - 16) / 4;
+            let run_modules = run_px / 4;
+            for k in 0..run_modules {
+                decoded_matrix[my * width + (mx + k)] = true;
+            }
+        }
+
+        // Prova de equivalência 1:1 entre o SVG decodificado e a matriz QR de referência ECC M
+        assert_eq!(
+            decoded_matrix, ref_matrix,
+            "A matriz decodificada do SVG deve coincidir módulo a módulo com a matriz de referência ECC M"
+        );
     }
 
     #[test]

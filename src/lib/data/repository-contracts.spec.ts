@@ -1776,14 +1776,12 @@ describe("R3 / Tarefa 0.3 — Contratos Reais Rust ↔ TypeScript e Cobertura do
       coveredCommands.add("generate_qr_code_svg");
       const fix = getFixture("generate_qr_code_svg");
       mockedInvoke.mockResolvedValueOnce(fix.sample_output);
-      const res = await repo.generateQrCodeSvg(
-        "eventrent://unit/t1/u1?tag=EQ000001",
-      );
+      const res = await repo.generateQrCodeSvg("ER1:EQ000001");
       expect(
         commandReturnSchemas["generate_qr_code_svg"].safeParse(res).success,
       ).toBe(true);
       expect(mockedInvoke).toHaveBeenCalledWith("generate_qr_code_svg", {
-        payload: "eventrent://unit/t1/u1?tag=EQ000001",
+        payload: "ER1:EQ000001",
       });
     });
   });

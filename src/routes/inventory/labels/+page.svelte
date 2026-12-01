@@ -206,10 +206,10 @@
         }
       }
 
-      // QR Code (Backend Rust IPC)
+      // QR Code (Backend Rust IPC — conteúdo exato "ER1:<etiqueta>")
       if (!newQr[unitId]) {
         try {
-          const payload = `eventrent://unit/${item.unit.tenant_id}/${unitId}?tag=${tag}`;
+          const payload = `ER1:${tag}`;
           const svg = await repo.generateQrCodeSvg(payload);
           newQr[unitId] = svg;
         } catch {
