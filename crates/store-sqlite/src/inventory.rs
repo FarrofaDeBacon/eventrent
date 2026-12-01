@@ -973,16 +973,36 @@ impl InventoryStore for SqliteStore {
         let count_val = count.max(1);
         let now = Utc::now().to_rfc3339();
 
-        let init_query = sqlx::query(
-            r#"
-            INSERT INTO patrimony_counter (tenant_id, counter_key, last_number, updated_at)
-            VALUES (?, ?, 0, ?)
-            ON CONFLICT (tenant_id, counter_key) DO NOTHING
-            "#,
-        )
-        .bind(tenant_id)
-        .bind(counter_key)
-        .bind(&now);
+        // Na primeira reserva da chave "EQ", herda o último número da tabela legada equipment_patrimony_seq
+        let init_query = if counter_key == "EQ" {
+            sqlx::query(
+                r#"
+                INSERT INTO patrimony_counter (tenant_id, counter_key, last_number, updated_at)
+                VALUES (
+                    ?,
+                    ?,
+                    COALESCE((SELECT last_number FROM equipment_patrimony_seq WHERE tenant_id = ?), 0),
+                    ?
+                )
+                ON CONFLICT (tenant_id, counter_key) DO NOTHING
+                "#,
+            )
+            .bind(tenant_id)
+            .bind(counter_key)
+            .bind(tenant_id)
+            .bind(&now)
+        } else {
+            sqlx::query(
+                r#"
+                INSERT INTO patrimony_counter (tenant_id, counter_key, last_number, updated_at)
+                VALUES (?, ?, 0, ?)
+                ON CONFLICT (tenant_id, counter_key) DO NOTHING
+                "#,
+            )
+            .bind(tenant_id)
+            .bind(counter_key)
+            .bind(&now)
+        };
         self.execute(init_query).await?;
 
         let inc_query = sqlx::query(

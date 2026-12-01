@@ -1510,7 +1510,7 @@ impl CoreServices {
         let mut tags = Vec::with_capacity(input.quantity as usize);
         for i in 1..=input.quantity {
             let seq = current_seq + i;
-            let tag = parsed_pattern.render(seq, &ctx);
+            let tag = parsed_pattern.render(seq, &ctx)?;
             tags.push(BatchPreviewItem {
                 sequence_number: seq,
                 patrimony_tag: tag,
@@ -1764,7 +1764,7 @@ impl CoreServices {
                     );
 
                     for (idx, seq) in (start_seq..=end_seq).enumerate() {
-                        let tag = parsed_pattern.render(seq, &ctx);
+                        let tag = parsed_pattern.render(seq, &ctx)?;
                         let sn = serials.get(idx).and_then(|s| {
                             let trimmed = s.trim();
                             if trimmed.is_empty() {

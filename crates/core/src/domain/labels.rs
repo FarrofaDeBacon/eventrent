@@ -377,12 +377,30 @@ impl LabelPattern {
     }
 
     /// Renderiza uma tag patrimonial completa dado um sequencial numérico.
-    pub fn render(&self, seq: i64, ctx: &LabelPatternContext) -> String {
+    /// Retorna erro claro de validação caso `seq` transborde a largura `{SEQ:N}` configurada
+    /// (por exemplo, `seq = 1000` em `{SEQ:3}`).
+    pub fn render(&self, seq: i64, ctx: &LabelPatternContext) -> Result<String> {
+        if seq < 1 {
+            return Err(CoreError::Validation(format!(
+                "Número sequencial de etiqueta inválido ({seq}): deve ser maior ou igual a 1."
+            )));
+        }
+        let max_seq = 10_i64
+            .checked_pow(self.seq_width as u32)
+            .map(|p| p - 1)
+            .unwrap_or(i64::MAX);
+        if seq > max_seq {
+            return Err(CoreError::Validation(format!(
+                "Sequência patrimonial ({seq}) excede a largura configurada {{SEQ:{}}} (máximo permitido: {max_seq}). Aumente a largura da sequência no padrão de etiqueta.",
+                self.seq_width
+            )));
+        }
+
         let prefix_part = self.replace_tokens(&self.template_prefix, ctx);
         let suffix_part = self.replace_tokens(&self.template_suffix, ctx);
 
-        let formatted_seq = format!("{:0width$}", seq.max(0), width = self.seq_width);
-        format!("{prefix_part}{formatted_seq}{suffix_part}")
+        let formatted_seq = format!("{:0width$}", seq, width = self.seq_width);
+        Ok(format!("{prefix_part}{formatted_seq}{suffix_part}"))
     }
 }
 
@@ -985,11 +1003,16 @@ mod tests {
         };
 
         assert_eq!(pattern.resolve_counter_key(&ctx), "ILU-2026");
-        assert_eq!(pattern.render(1, &ctx), "ILU-2026-0001");
-        assert_eq!(pattern.render(42, &ctx), "ILU-2026-0042");
-        assert_eq!(pattern.render(9999, &ctx), "ILU-2026-9999");
-        // Quando ultrapassa a largura, não trunca:
-        assert_eq!(pattern.render(12345, &ctx), "ILU-2026-12345");
+        assert_eq!(pattern.render(1, &ctx).unwrap(), "ILU-2026-0001");
+        assert_eq!(pattern.render(42, &ctx).unwrap(), "ILU-2026-0042");
+        assert_eq!(pattern.render(9999, &ctx).unwrap(), "ILU-2026-9999");
+        // Quando ultrapassa a largura configurada {SEQ:4}, gera erro claro de transbordo:
+        assert!(pattern.render(10000, &ctx).is_err());
+
+        // Transbordo em {SEQ:3} passando de 999
+        let p3 = LabelPattern::parse("PLI-{SEQ:3}").expect("valid seq3");
+        assert_eq!(p3.render(999, &ctx).unwrap(), "PLI-999");
+        assert!(p3.render(1000, &ctx).is_err());
     }
 
     #[test]
@@ -1003,7 +1026,7 @@ mod tests {
         };
 
         assert_eq!(pattern.resolve_counter_key(&ctx), "EVR-26");
-        assert_eq!(pattern.render(5, &ctx), "EVR-26-000005");
+        assert_eq!(pattern.render(5, &ctx).unwrap(), "EVR-26-000005");
     }
 
     #[test]
@@ -1011,7 +1034,7 @@ mod tests {
         let pattern = LabelPattern::parse("{SEQ:6}").expect("valid pure seq");
         let ctx = LabelPatternContext::default();
         assert_eq!(pattern.resolve_counter_key(&ctx), "GLOBAL");
-        assert_eq!(pattern.render(1, &ctx), "000001");
+        assert_eq!(pattern.render(1, &ctx).unwrap(), "000001");
     }
 
     #[test]

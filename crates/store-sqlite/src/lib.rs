@@ -10249,4 +10249,857 @@ mod tests {
             .unwrap();
         assert_eq!(log2.reprint_of.as_deref(), Some(log1.id.as_str()));
     }
+
+    #[tokio::test]
+    async fn test_r4_concurrency_8_batches_of_50_disjoint_contiguous_blocks() {
+        use eventrent_core::{
+            ControlMode, CreateCategoryInput, CreateEquipmentModelInput, CreateUnitBatchInput,
+            PhysicalCondition, SessionInfo, PERM_CATALOG_MANAGE, PERM_CATALOG_READ,
+            PERM_FINANCE_READ, PERM_INVENTORY_MANAGE, PERM_INVENTORY_READ,
+        };
+
+        let db_path = std::env::temp_dir().join(format!("eventrent_r4_8x50_{}.db", Uuid::now_v7()));
+        let pool = init_db(&db_path).await.unwrap();
+        let store = SqliteStore::new(pool.clone()).into_bundle();
+        let tenant_id = ensure_default_tenant(store.tenants.as_ref(), store.branding.as_ref())
+            .await
+            .unwrap();
+        contract_system_roles(&store, &tenant_id).await;
+        let wh = eventrent_core::ensure_default_inventory(&tenant_id, store.inventory.as_ref())
+            .await
+            .unwrap();
+
+        let services = std::sync::Arc::new(CoreServices::new(store.clone()));
+        let user_id = Uuid::now_v7().to_string();
+        let now = Utc::now().to_rfc3339();
+        sqlx::query(
+            "INSERT INTO app_user (id, tenant_id, name, email, password_hash, role_id, active, created_at, updated_at)
+             VALUES (?, ?, 'Owner R4', 'owner.r4.conc@local.test', 'hash', (SELECT id FROM role WHERE tenant_id = ? AND slug = 'owner'), 1, ?, ?)",
+        )
+        .bind(&user_id)
+        .bind(&tenant_id)
+        .bind(&tenant_id)
+        .bind(&now)
+        .bind(&now)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let session = SessionInfo {
+            user_id: user_id.clone(),
+            tenant_id: tenant_id.clone(),
+            name: "Owner R4".to_string(),
+            email: "owner.r4.conc@local.test".to_string(),
+            role_id: "role_owner".to_string(),
+            role_name: "Proprietário".to_string(),
+            role_slug: "owner".to_string(),
+            permissions: vec![
+                PERM_CATALOG_READ.to_string(),
+                PERM_CATALOG_MANAGE.to_string(),
+                PERM_INVENTORY_READ.to_string(),
+                PERM_INVENTORY_MANAGE.to_string(),
+                PERM_FINANCE_READ.to_string(),
+                "finance:manage".to_string(),
+            ],
+            authenticated_at: now.clone(),
+            last_activity_at: now.clone(),
+            inactivity_timeout_minutes: 60,
+            auth_epoch: 1,
+        };
+
+        let cat = services
+            .create_category(
+                &session,
+                &CreateCategoryInput {
+                    parent_id: None,
+                    name: "Iluminação".to_string(),
+                    description: None,
+                    sort_order: 1,
+                    label_code: Some("CONC".to_string()),
+                    label_pattern: Some("{CAT}-{SEQ:4}".to_string()),
+                    active: true,
+                },
+            )
+            .await
+            .unwrap();
+
+        let model = services
+            .create_equipment_model(
+                &session,
+                &CreateEquipmentModelInput {
+                    category_id: cat.id.clone(),
+                    brand_id: None,
+                    name: "Par LED Concorrência".to_string(),
+                    model_code: Some("PLC".to_string()),
+                    sku: None,
+                    ean: None,
+                    ncm: None,
+                    description: None,
+                    control_mode: ControlMode::Serialized,
+                    weight_kg: None,
+                    length_cm: None,
+                    width_cm: None,
+                    height_cm: None,
+                    power_watts: None,
+                    voltage: None,
+                    amperage: None,
+                    requires_case: false,
+                    units_per_case: None,
+                    daily_rate_cents: None,
+                    replacement_value_cents: None,
+                    cost_price_cents: None,
+                    label_code: Some("PLC".to_string()),
+                    label_pattern: None,
+                    active: true,
+                    attribute_values: vec![],
+                },
+            )
+            .await
+            .unwrap();
+        let model_id = model.model.id.clone();
+
+        // Dispara 8 lotes simultâneos de 50 unidades (= 400 unidades) em banco SQLite WAL multi-conexão
+        let mut handles = Vec::with_capacity(8);
+        for idx in 0..8 {
+            let svc = services.clone();
+            let sess = session.clone();
+            let mid = model_id.clone();
+            let wid = wh.id.clone();
+            handles.push(tokio::spawn(async move {
+                svc.create_unit_batch(
+                    &sess,
+                    &CreateUnitBatchInput {
+                        request_id: format!("req-conc-8x50-{idx}"),
+                        equipment_model_id: mid,
+                        warehouse_id: wid,
+                        quantity: 50,
+                        total_cost_cents: Some(50000),
+                        cost_price_cents: None,
+                        supplier_id: None,
+                        invoice_number: Some(format!("NF-CONC-{idx}")),
+                        acquisition_date: None,
+                        warranty_expires_at: None,
+                        notes: None,
+                        physical_condition: Some(PhysicalCondition::New),
+                        initial_serial_numbers: None,
+                        custom_label_pattern: None,
+                        container_id: None,
+                    },
+                )
+                .await
+            }));
+        }
+
+        let mut batch_ids = Vec::with_capacity(8);
+        for h in handles {
+            let batch = h
+                .await
+                .unwrap()
+                .expect("Lote concorrente 8x50 deve concluir sem erro");
+            batch_ids.push(batch.id);
+        }
+
+        // Verifica que cada um dos 8 lotes produziu bloco disjunto e contíguo de 50 etiquetas
+        let mut all_seqs: Vec<i64> = Vec::with_capacity(400);
+        for bid in &batch_ids {
+            let tags: Vec<String> = sqlx::query_scalar(
+                "SELECT patrimony_tag FROM equipment_unit WHERE tenant_id = ? AND batch_id = ? ORDER BY patrimony_tag ASC",
+            )
+            .bind(&tenant_id)
+            .bind(bid)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+            assert_eq!(tags.len(), 50);
+
+            let seqs: Vec<i64> = tags
+                .iter()
+                .map(|t| t.strip_prefix("CONC-").unwrap().parse::<i64>().unwrap())
+                .collect();
+            let min_s = seqs[0];
+            let expected_block: Vec<i64> = (min_s..min_s + 50).collect();
+            assert_eq!(
+                seqs, expected_block,
+                "Cada lote deve receber um bloco contíguo de 50 números"
+            );
+            all_seqs.extend(seqs);
+
+            // Verifica 50 movimentos PurchaseIn (1 por unidade) com reference_id = batch_id
+            let mov_count: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM stock_movement WHERE tenant_id = ? AND reference_id = ? AND movement_type = 'purchase_in' AND equipment_unit_id IS NOT NULL AND quantity = 1",
+            )
+            .bind(&tenant_id)
+            .bind(bid)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(mov_count, 50);
+        }
+
+        all_seqs.sort();
+        let expected_all: Vec<i64> = (1..=400).collect();
+        assert_eq!(
+            all_seqs, expected_all,
+            "8 lotes simultâneos de 50 devem gerar exatamente 1..=400 sem duplicatas nem lacunas"
+        );
+
+        let balance = services
+            .get_stock_balance(&session, &wh.id, &model_id)
+            .await
+            .unwrap();
+        assert_eq!(balance.quantity_on_hand, 400);
+
+        // Exatamente 8 linhas de auditoria (1 por lote), sem expor valores financeiros
+        let audit_msgs: Vec<String> = sqlx::query_scalar(
+            "SELECT summary FROM audit_log WHERE tenant_id = ? AND action = 'unit_batch:create'",
+        )
+        .bind(&tenant_id)
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(audit_msgs.len(), 8);
+        for msg in &audit_msgs {
+            assert!(
+                !msg.contains("50000"),
+                "Auditoria nunca deve conter valores financeiros"
+            );
+        }
+
+        pool.close().await;
+        let _ = std::fs::remove_file(&db_path);
+        let _ = std::fs::remove_file(db_path.with_extension("db-wal"));
+        let _ = std::fs::remove_file(db_path.with_extension("db-shm"));
+    }
+
+    #[tokio::test]
+    async fn test_r4_rollback_preserves_counter_and_seq_overflow_rejected() {
+        use eventrent_core::{
+            ControlMode, CreateCategoryInput, CreateEquipmentModelInput, CreateUnitBatchInput,
+            PhysicalCondition, SessionInfo, PERM_CATALOG_MANAGE, PERM_CATALOG_READ,
+            PERM_INVENTORY_MANAGE, PERM_INVENTORY_READ,
+        };
+
+        let pool = init_memory_db().await.unwrap();
+        let store = SqliteStore::new(pool.clone()).into_bundle();
+        let tenant_id = ensure_default_tenant(store.tenants.as_ref(), store.branding.as_ref())
+            .await
+            .unwrap();
+        contract_system_roles(&store, &tenant_id).await;
+        let wh = eventrent_core::ensure_default_inventory(&tenant_id, store.inventory.as_ref())
+            .await
+            .unwrap();
+
+        let services = CoreServices::new(store.clone());
+        let user_id = Uuid::now_v7().to_string();
+        let now = Utc::now().to_rfc3339();
+        sqlx::query(
+            "INSERT INTO app_user (id, tenant_id, name, email, password_hash, role_id, active, created_at, updated_at)
+             VALUES (?, ?, 'Owner Rollback', 'owner.rb@local.test', 'hash', (SELECT id FROM role WHERE tenant_id = ? AND slug = 'owner'), 1, ?, ?)",
+        )
+        .bind(&user_id)
+        .bind(&tenant_id)
+        .bind(&tenant_id)
+        .bind(&now)
+        .bind(&now)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let session = SessionInfo {
+            user_id,
+            tenant_id: tenant_id.clone(),
+            name: "Owner Rollback".to_string(),
+            email: "owner.rb@local.test".to_string(),
+            role_id: "role_owner".to_string(),
+            role_name: "Proprietário".to_string(),
+            role_slug: "owner".to_string(),
+            permissions: vec![
+                PERM_CATALOG_READ.to_string(),
+                PERM_CATALOG_MANAGE.to_string(),
+                PERM_INVENTORY_READ.to_string(),
+                PERM_INVENTORY_MANAGE.to_string(),
+            ],
+            authenticated_at: now.clone(),
+            last_activity_at: now.clone(),
+            inactivity_timeout_minutes: 60,
+            auth_epoch: 1,
+        };
+
+        let cat = services
+            .create_category(
+                &session,
+                &CreateCategoryInput {
+                    parent_id: None,
+                    name: "Audio".to_string(),
+                    description: None,
+                    sort_order: 1,
+                    label_code: Some("RB".to_string()),
+                    label_pattern: Some("{CAT}-{SEQ:3}".to_string()),
+                    active: true,
+                },
+            )
+            .await
+            .unwrap();
+
+        let model = services
+            .create_equipment_model(
+                &session,
+                &CreateEquipmentModelInput {
+                    category_id: cat.id.clone(),
+                    brand_id: None,
+                    name: "Microfone SM58".to_string(),
+                    model_code: Some("SM58".to_string()),
+                    sku: None,
+                    ean: None,
+                    ncm: None,
+                    description: None,
+                    control_mode: ControlMode::Serialized,
+                    weight_kg: None,
+                    length_cm: None,
+                    width_cm: None,
+                    height_cm: None,
+                    power_watts: None,
+                    voltage: None,
+                    amperage: None,
+                    requires_case: false,
+                    units_per_case: None,
+                    daily_rate_cents: None,
+                    replacement_value_cents: None,
+                    cost_price_cents: None,
+                    label_code: Some("SM58".to_string()),
+                    label_pattern: None,
+                    active: true,
+                    attribute_values: vec![],
+                },
+            )
+            .await
+            .unwrap();
+        let model_id = model.model.id.clone();
+
+        // 1. Cria lote inicial de 2 unidades (RB-001, RB-002) com SN-01 e SN-02
+        services
+            .create_unit_batch(
+                &session,
+                &CreateUnitBatchInput {
+                    request_id: "req-rb-1".to_string(),
+                    equipment_model_id: model_id.clone(),
+                    warehouse_id: wh.id.clone(),
+                    quantity: 2,
+                    total_cost_cents: None,
+                    cost_price_cents: None,
+                    supplier_id: None,
+                    invoice_number: None,
+                    acquisition_date: None,
+                    warranty_expires_at: None,
+                    notes: None,
+                    physical_condition: Some(PhysicalCondition::New),
+                    initial_serial_numbers: Some(vec!["SN-01".to_string(), "SN-02".to_string()]),
+                    custom_label_pattern: None,
+                    container_id: None,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            store
+                .inventory
+                .peek_patrimony_counter(&tenant_id, "RB")
+                .await
+                .unwrap(),
+            2
+        );
+
+        // 2. Tenta criar lote de 3 unidades com SN-01 duplicado na 2ª unidade -> falha no meio e faz rollback
+        let failed = services
+            .create_unit_batch(
+                &session,
+                &CreateUnitBatchInput {
+                    request_id: "req-rb-fail".to_string(),
+                    equipment_model_id: model_id.clone(),
+                    warehouse_id: wh.id.clone(),
+                    quantity: 3,
+                    total_cost_cents: None,
+                    cost_price_cents: None,
+                    supplier_id: None,
+                    invoice_number: None,
+                    acquisition_date: None,
+                    warranty_expires_at: None,
+                    notes: None,
+                    physical_condition: Some(PhysicalCondition::New),
+                    initial_serial_numbers: Some(vec![
+                        "SN-03".to_string(),
+                        "SN-01".to_string(), // colisão proposital na 2ª unidade!
+                        "SN-04".to_string(),
+                    ]),
+                    custom_label_pattern: None,
+                    container_id: None,
+                },
+            )
+            .await;
+        assert!(failed.is_err(), "Lote com série duplicada deve falhar");
+
+        // Rollback devolveu o contador para 2 (nenhuma lacuna) e saldo permanece 2
+        assert_eq!(
+            store
+                .inventory
+                .peek_patrimony_counter(&tenant_id, "RB")
+                .await
+                .unwrap(),
+            2,
+            "Rollback de lote deve devolver o contador sem deixar lacunas"
+        );
+        let bal = services
+            .get_stock_balance(&session, &wh.id, &model_id)
+            .await
+            .unwrap();
+        assert_eq!(bal.quantity_on_hand, 2);
+
+        // 3. Próximo lote válido continua exatamente em RB-003 (sem lacuna)
+        let batch_next = services
+            .create_unit_batch(
+                &session,
+                &CreateUnitBatchInput {
+                    request_id: "req-rb-2".to_string(),
+                    equipment_model_id: model_id.clone(),
+                    warehouse_id: wh.id.clone(),
+                    quantity: 1,
+                    total_cost_cents: None,
+                    cost_price_cents: None,
+                    supplier_id: None,
+                    invoice_number: None,
+                    acquisition_date: None,
+                    warranty_expires_at: None,
+                    notes: None,
+                    physical_condition: Some(PhysicalCondition::New),
+                    initial_serial_numbers: Some(vec!["SN-03".to_string()]),
+                    custom_label_pattern: None,
+                    container_id: None,
+                },
+            )
+            .await
+            .unwrap();
+        let next_tag: String =
+            sqlx::query_scalar("SELECT patrimony_tag FROM equipment_unit WHERE batch_id = ?")
+                .bind(&batch_next.id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(next_tag, "RB-003");
+
+        // 4. Transbordo de largura {SEQ:3}: avança contador para 998 -> 999 funciona -> 1000 gera erro claro + rollback
+        sqlx::query("UPDATE patrimony_counter SET last_number = 998 WHERE tenant_id = ? AND counter_key = 'RB'")
+            .bind(&tenant_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let batch_999 = services
+            .create_unit_batch(
+                &session,
+                &CreateUnitBatchInput {
+                    request_id: "req-rb-999".to_string(),
+                    equipment_model_id: model_id.clone(),
+                    warehouse_id: wh.id.clone(),
+                    quantity: 1,
+                    total_cost_cents: None,
+                    cost_price_cents: None,
+                    supplier_id: None,
+                    invoice_number: None,
+                    acquisition_date: None,
+                    warranty_expires_at: None,
+                    notes: None,
+                    physical_condition: Some(PhysicalCondition::New),
+                    initial_serial_numbers: None,
+                    custom_label_pattern: None,
+                    container_id: None,
+                },
+            )
+            .await
+            .unwrap();
+        let tag_999: String =
+            sqlx::query_scalar("SELECT patrimony_tag FROM equipment_unit WHERE batch_id = ?")
+                .bind(&batch_999.id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(tag_999, "RB-999");
+
+        let overflow_err = services
+            .create_unit_batch(
+                &session,
+                &CreateUnitBatchInput {
+                    request_id: "req-rb-1000".to_string(),
+                    equipment_model_id: model_id.clone(),
+                    warehouse_id: wh.id.clone(),
+                    quantity: 1,
+                    total_cost_cents: None,
+                    cost_price_cents: None,
+                    supplier_id: None,
+                    invoice_number: None,
+                    acquisition_date: None,
+                    warranty_expires_at: None,
+                    notes: None,
+                    physical_condition: Some(PhysicalCondition::New),
+                    initial_serial_numbers: None,
+                    custom_label_pattern: None,
+                    container_id: None,
+                },
+            )
+            .await;
+        assert!(
+            overflow_err.is_err(),
+            "Transbordo de {{SEQ:3}} (1000 > 999) deve retornar erro claro"
+        );
+        let msg = overflow_err.unwrap_err().to_string();
+        assert!(
+            msg.contains("999") && msg.contains("SEQ:3"),
+            "Mensagem de transbordo deve ser clara: {msg}"
+        );
+        assert_eq!(
+            store
+                .inventory
+                .peek_patrimony_counter(&tenant_id, "RB")
+                .await
+                .unwrap(),
+            999,
+            "Contador deve permanecer em 999 após rollback do transbordo"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_r4_batch_of_500_single_tx_and_container_invariants() {
+        use eventrent_core::{
+            AssignUnitToContainerInput, ContainerType, ControlMode, CreateCategoryInput,
+            CreateEquipmentContainerInput, CreateEquipmentModelInput, CreateUnitBatchInput,
+            CreateWarehouseInput, PhysicalCondition, SessionInfo, TransferContainerInput,
+            PERM_CATALOG_MANAGE, PERM_CATALOG_READ, PERM_INVENTORY_MANAGE, PERM_INVENTORY_READ,
+        };
+
+        let pool = init_memory_db().await.unwrap();
+        let store = SqliteStore::new(pool.clone()).into_bundle();
+        let tenant_id = ensure_default_tenant(store.tenants.as_ref(), store.branding.as_ref())
+            .await
+            .unwrap();
+        contract_system_roles(&store, &tenant_id).await;
+        let wh1 = eventrent_core::ensure_default_inventory(&tenant_id, store.inventory.as_ref())
+            .await
+            .unwrap();
+
+        let services = CoreServices::new(store.clone());
+        let user_id = Uuid::now_v7().to_string();
+        let now = Utc::now().to_rfc3339();
+        sqlx::query(
+            "INSERT INTO app_user (id, tenant_id, name, email, password_hash, role_id, active, created_at, updated_at)
+             VALUES (?, ?, 'Owner 500', 'owner.500@local.test', 'hash', (SELECT id FROM role WHERE tenant_id = ? AND slug = 'owner'), 1, ?, ?)",
+        )
+        .bind(&user_id)
+        .bind(&tenant_id)
+        .bind(&tenant_id)
+        .bind(&now)
+        .bind(&now)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let session = SessionInfo {
+            user_id,
+            tenant_id: tenant_id.clone(),
+            name: "Owner 500".to_string(),
+            email: "owner.500@local.test".to_string(),
+            role_id: "role_owner".to_string(),
+            role_name: "Proprietário".to_string(),
+            role_slug: "owner".to_string(),
+            permissions: vec![
+                PERM_CATALOG_READ.to_string(),
+                PERM_CATALOG_MANAGE.to_string(),
+                PERM_INVENTORY_READ.to_string(),
+                PERM_INVENTORY_MANAGE.to_string(),
+            ],
+            authenticated_at: now.clone(),
+            last_activity_at: now.clone(),
+            inactivity_timeout_minutes: 60,
+            auth_epoch: 1,
+        };
+
+        let cat = services
+            .create_category(
+                &session,
+                &CreateCategoryInput {
+                    parent_id: None,
+                    name: "Cabos".to_string(),
+                    description: None,
+                    sort_order: 1,
+                    label_code: Some("CAB".to_string()),
+                    label_pattern: Some("{CAT}-{SEQ:4}".to_string()),
+                    active: true,
+                },
+            )
+            .await
+            .unwrap();
+
+        let model = services
+            .create_equipment_model(
+                &session,
+                &CreateEquipmentModelInput {
+                    category_id: cat.id.clone(),
+                    brand_id: None,
+                    name: "Cabo XLR 10m".to_string(),
+                    model_code: Some("XLR10".to_string()),
+                    sku: None,
+                    ean: None,
+                    ncm: None,
+                    description: None,
+                    control_mode: ControlMode::Serialized,
+                    weight_kg: None,
+                    length_cm: None,
+                    width_cm: None,
+                    height_cm: None,
+                    power_watts: None,
+                    voltage: None,
+                    amperage: None,
+                    requires_case: true,
+                    units_per_case: Some(50),
+                    daily_rate_cents: None,
+                    replacement_value_cents: None,
+                    cost_price_cents: None,
+                    label_code: Some("XLR10".to_string()),
+                    label_pattern: None,
+                    active: true,
+                    attribute_values: vec![],
+                },
+            )
+            .await
+            .unwrap();
+        let model_id = model.model.id.clone();
+
+        // 1. Lote de 500 unidades em uma única transação
+        let batch_500 = services
+            .create_unit_batch(
+                &session,
+                &CreateUnitBatchInput {
+                    request_id: "req-lote-500".to_string(),
+                    equipment_model_id: model_id.clone(),
+                    warehouse_id: wh1.id.clone(),
+                    quantity: 500,
+                    total_cost_cents: None,
+                    cost_price_cents: None,
+                    supplier_id: None,
+                    invoice_number: None,
+                    acquisition_date: None,
+                    warranty_expires_at: None,
+                    notes: Some("Lote máximo de 500 cabos".to_string()),
+                    physical_condition: Some(PhysicalCondition::New),
+                    initial_serial_numbers: None,
+                    custom_label_pattern: None,
+                    container_id: None,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(batch_500.quantity, 500);
+
+        let unit_count: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM equipment_unit WHERE batch_id = ?")
+                .bind(&batch_500.id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(unit_count, 500);
+
+        let mov_count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM stock_movement WHERE reference_id = ? AND movement_type = 'purchase_in' AND equipment_unit_id IS NOT NULL AND quantity = 1",
+        )
+        .bind(&batch_500.id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            mov_count, 500,
+            "Deve existir exatamente 1 movimento PurchaseIn por unidade com reference_id do lote"
+        );
+
+        let audit_count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM audit_log WHERE tenant_id = ? AND action = 'unit_batch:create' AND entity_id = ?",
+        )
+        .bind(&tenant_id)
+        .bind(&batch_500.id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            audit_count, 1,
+            "Deve existir exatamente 1 auditoria por lote"
+        );
+
+        // 2. Invariantes de contêiner: depósito igual, unidade em apenas 1 contêiner, mover move conteúdo
+        let wh2 = services
+            .create_warehouse(
+                &session,
+                &CreateWarehouseInput {
+                    name: "Depósito Evento".to_string(),
+                    code: "DEP-EV".to_string(),
+                    description: None,
+                    address_line1: None,
+                    address_line2: None,
+                    city: None,
+                    state: None,
+                    postal_code: None,
+                    is_default: Some(false),
+                },
+            )
+            .await
+            .unwrap();
+
+        let cont_a = services
+            .create_container(
+                &session,
+                &CreateEquipmentContainerInput {
+                    code: None,
+                    name: "Case Cabos A".to_string(),
+                    container_type: ContainerType::FlightCase,
+                    capacity: Some(10),
+                    current_warehouse_id: wh1.id.clone(),
+                    notes: None,
+                },
+            )
+            .await
+            .unwrap();
+        let cont_b = services
+            .create_container(
+                &session,
+                &CreateEquipmentContainerInput {
+                    code: None,
+                    name: "Case Cabos B".to_string(),
+                    container_type: ContainerType::FlightCase,
+                    capacity: Some(10),
+                    current_warehouse_id: wh1.id.clone(),
+                    notes: None,
+                },
+            )
+            .await
+            .unwrap();
+        let cont_wh2 = services
+            .create_container(
+                &session,
+                &CreateEquipmentContainerInput {
+                    code: None,
+                    name: "Case Depósito 2".to_string(),
+                    container_type: ContainerType::FlightCase,
+                    capacity: Some(10),
+                    current_warehouse_id: wh2.id.clone(),
+                    notes: None,
+                },
+            )
+            .await
+            .unwrap();
+
+        let sample_units: Vec<String> = sqlx::query_scalar(
+            "SELECT id FROM equipment_unit WHERE batch_id = ? ORDER BY patrimony_tag ASC LIMIT 3",
+        )
+        .bind(&batch_500.id)
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+
+        // Unidade no wh1 NÃO pode ser colocada em contêiner do wh2
+        let wrong_wh_err = services
+            .assign_unit_to_container(
+                &session,
+                &AssignUnitToContainerInput {
+                    unit_id: sample_units[0].clone(),
+                    container_id: Some(cont_wh2.id.clone()),
+                },
+            )
+            .await;
+        assert!(
+            wrong_wh_err.is_err(),
+            "Unidade não pode entrar em contêiner de outro depósito"
+        );
+
+        // Coloca u0 em cont_a e depois reatribui u0 para cont_b -> fica APENAS em cont_b
+        services
+            .assign_unit_to_container(
+                &session,
+                &AssignUnitToContainerInput {
+                    unit_id: sample_units[0].clone(),
+                    container_id: Some(cont_a.id.clone()),
+                },
+            )
+            .await
+            .unwrap();
+        services
+            .assign_unit_to_container(
+                &session,
+                &AssignUnitToContainerInput {
+                    unit_id: sample_units[0].clone(),
+                    container_id: Some(cont_b.id.clone()),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            services
+                .list_container_units(&session, &cont_a.id)
+                .await
+                .unwrap()
+                .len(),
+            0
+        );
+        assert_eq!(
+            services
+                .list_container_units(&session, &cont_b.id)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+
+        // Empacota u1 e u2 também em cont_b (3 unidades) e transfere cont_b para wh2
+        for uid in &sample_units[1..] {
+            services
+                .assign_unit_to_container(
+                    &session,
+                    &AssignUnitToContainerInput {
+                        unit_id: uid.clone(),
+                        container_id: Some(cont_b.id.clone()),
+                    },
+                )
+                .await
+                .unwrap();
+        }
+        services
+            .transfer_container(
+                &session,
+                &TransferContainerInput {
+                    container_id: cont_b.id.clone(),
+                    destination_warehouse_id: wh2.id.clone(),
+                    reason: Some("Saída para show".to_string()),
+                },
+            )
+            .await
+            .unwrap();
+
+        let transfer_movs: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM stock_movement WHERE reference_id = ? AND movement_type = 'transfer_out' AND equipment_unit_id IS NOT NULL AND quantity = 1",
+        )
+        .bind(&cont_b.id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            transfer_movs, 3,
+            "Mover contêiner deve gerar 1 movimento de transferência por unidade contida"
+        );
+
+        let b1 = services
+            .get_stock_balance(&session, &wh1.id, &model_id)
+            .await
+            .unwrap();
+        let b2 = services
+            .get_stock_balance(&session, &wh2.id, &model_id)
+            .await
+            .unwrap();
+        assert_eq!(b1.quantity_on_hand, 497);
+        assert_eq!(b2.quantity_on_hand, 3);
+    }
 }
