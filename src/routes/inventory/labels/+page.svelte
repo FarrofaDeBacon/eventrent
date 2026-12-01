@@ -31,6 +31,12 @@
   } from "$lib/ui/card";
   import InventoryNav from "$lib/components/inventory-nav.svelte";
   import { generateCode128Svg } from "$lib/utils/barcode128";
+  import {
+    LABEL_PRINT_PRESETS,
+    buildLabelPrintPageCss,
+    computeLabelGridPositions,
+    type LabelPresetKey,
+  } from "$lib/utils/label-print-grid";
 
   const repo = getInventoryRepository();
   const catalogRepo = getCatalogRepository();
@@ -49,69 +55,19 @@
   let filterModelId = $state<string>("");
   let selectedUnitIds = $state<string[]>([]);
 
-  // Presets Comerciais Suportados
-  type PresetKey = "roll_50x30" | "roll_100x50" | "pimaco_6180" | "pimaco_6182";
+  let selectedPresetKey = $state<LabelPresetKey>("roll_50x30");
+  let activePreset = $derived(LABEL_PRINT_PRESETS[selectedPresetKey]);
 
-  interface PresetConfig {
-    key: PresetKey;
-    name: string;
-    description: string;
-    media_type: "roll" | "sheet_a4";
-    width_mm: number;
-    height_mm: number;
-    columns: number;
-    rows: number;
-  }
+  // Calibração fina de impressão (deslocamento X e Y em milímetros)
+  let offsetXmm = $state(0);
+  let offsetYmm = $state(0);
+  let calibrationMode = $state(false);
 
-  const PRESETS: Record<PresetKey, PresetConfig> = {
-    roll_50x30: {
-      key: "roll_50x30",
-      name: "Rolo 50x30 mm",
-      description:
-        "Bobina térmica contínua (Zebra, Argox, Elgin) para cabos e microfones",
-      media_type: "roll",
-      width_mm: 50,
-      height_mm: 30,
-      columns: 1,
-      rows: 1,
-    },
-    roll_100x50: {
-      key: "roll_100x50",
-      name: "Rolo 100x50 mm",
-      description:
-        "Bobina térmica contínua para moving lights, cases e caixas acústicas",
-      media_type: "roll",
-      width_mm: 100,
-      height_mm: 50,
-      columns: 1,
-      rows: 1,
-    },
-    pimaco_6180: {
-      key: "pimaco_6180",
-      name: "Pimaco 6180 (A4)",
-      description:
-        "Folha A4: 30 etiquetas (3 colunas x 10 linhas, 66,7 x 25,4 mm)",
-      media_type: "sheet_a4",
-      width_mm: 66.7,
-      height_mm: 25.4,
-      columns: 3,
-      rows: 10,
-    },
-    pimaco_6182: {
-      key: "pimaco_6182",
-      name: "Pimaco 6182 (A4)",
-      description:
-        "Folha A4: 14 etiquetas (2 colunas x 7 linhas, 101,6 x 38,1 mm)",
-      media_type: "sheet_a4",
-      width_mm: 101.6,
-      height_mm: 38.1,
-      columns: 2,
-      rows: 7,
-    },
-  };
-
-  let selectedPresetKey = $state<PresetKey>("roll_50x30");
-  let activePreset = $derived(PRESETS[selectedPresetKey]);
+  // Confirmação explícita pós-impressão: o log só é gravado após o usuário confirmar
+  let pendingPrintConfirmation = $state(false);
+  let pendingPrintUnitIds = $state<string[]>([]);
+  let pendingPrintBatchId = $state<string | undefined>(undefined);
+  let confirmingPrintLog = $state(false);
 
   // Opções Visuais do Modelo
   let includeQr = $state(true);
@@ -123,6 +79,26 @@
   // Cache de QR Codes SVG gerados via IPC
   let qrCache = $state<Record<string, string>>({});
   let barcodeCache = $state<Record<string, string>>({});
+
+  let dynamicPrintCss = $derived(
+    buildLabelPrintPageCss(activePreset, { offsetXmm, offsetYmm }),
+  );
+
+  // Aplica a regra CSS @page exata do preset selecionado no <head> do documento
+  $effect(() => {
+    if (typeof document === "undefined") return;
+    const styleId = "eventrent-label-print-page-style";
+    let styleEl = document.getElementById(styleId) as HTMLStyleElement | null;
+    if (!styleEl) {
+      styleEl = document.createElement("style");
+      styleEl.id = styleId;
+      document.head.appendChild(styleEl);
+    }
+    styleEl.textContent = dynamicPrintCss;
+    return () => {
+      styleEl?.remove();
+    };
+  });
 
   async function loadData() {
     loading = true;
@@ -226,6 +202,13 @@
     units.filter((u) => selectedUnitIds.includes(u.unit.id)),
   );
 
+  let computedPositions = $derived(
+    computeLabelGridPositions(activePreset, selectedUnits.length, {
+      offsetXmm,
+      offsetYmm,
+    }),
+  );
+
   function toggleUnitSelection(id: string) {
     if (selectedUnitIds.includes(id)) {
       selectedUnitIds = selectedUnitIds.filter((x) => x !== id);
@@ -242,33 +225,64 @@
     selectedUnitIds = [];
   }
 
-  async function handlePrint() {
+  function handlePrint() {
     if (selectedUnitIds.length === 0) {
       toast.error("Selecione pelo menos uma unidade para impressão.");
       return;
     }
 
+    calibrationMode = false;
+    pendingPrintUnitIds = [...selectedUnitIds];
+    pendingPrintBatchId = filterBatchId || undefined;
+    pendingPrintConfirmation = true;
+
+    // Dispara o diálogo nativo de impressão; o registro em label_print_log
+    // é gravado SOMENTE depois que o usuário confirmar explicitamente.
+    setTimeout(() => {
+      window.print();
+    }, 100);
+  }
+
+  function handlePrintCalibrationPage() {
+    calibrationMode = true;
+    setTimeout(() => {
+      window.print();
+      calibrationMode = false;
+    }, 100);
+  }
+
+  async function handleConfirmPrintLog() {
+    if (pendingPrintUnitIds.length === 0) {
+      pendingPrintConfirmation = false;
+      return;
+    }
+
+    confirmingPrintLog = true;
     try {
       await repo.recordLabelPrintLog({
         template_id: undefined,
-        unit_ids: selectedUnitIds,
-        batch_id: filterBatchId || undefined,
-        total_printed: selectedUnitIds.length,
+        unit_ids: pendingPrintUnitIds,
+        batch_id: pendingPrintBatchId,
+        total_printed: pendingPrintUnitIds.length,
       });
 
-      // Recarrega histórico
       printLogs = await repo.listLabelPrintLogs(30).catch(() => []);
       toast.success(
-        `${selectedUnitIds.length} etiquetas registradas no histórico!`,
+        `${pendingPrintUnitIds.length} etiquetas confirmadas e registradas no histórico!`,
       );
-
-      // Aciona impressão nativa
-      setTimeout(() => {
-        window.print();
-      }, 100);
+      pendingPrintConfirmation = false;
+      pendingPrintUnitIds = [];
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err));
+    } finally {
+      confirmingPrintLog = false;
     }
+  }
+
+  function handleCancelPrintLog() {
+    pendingPrintConfirmation = false;
+    pendingPrintUnitIds = [];
+    toast.info("Impressão não registrada no histórico.");
   }
 
   onMount(() => {
@@ -294,6 +308,14 @@
 
     <div class="flex items-center gap-2">
       <Button
+        variant="outline"
+        onclick={handlePrintCalibrationPage}
+        data-testid="btn-print-calibration"
+      >
+        <Sliders class="mr-2 h-4 w-4" />
+        Página de Calibração
+      </Button>
+      <Button
         onclick={handlePrint}
         disabled={selectedUnitIds.length === 0}
         data-testid="btn-print-labels"
@@ -309,6 +331,46 @@
   <div class="no-print">
     <InventoryNav />
   </div>
+
+  {#if pendingPrintConfirmation}
+    <div
+      role="status"
+      data-testid="print-confirmation-banner"
+      class="no-print flex flex-wrap items-center justify-between gap-4 rounded-xl border border-primary/40 bg-primary/10 p-4 text-sm text-foreground"
+    >
+      <div>
+        <p class="font-semibold">
+          Confirmar registro de impressão ({pendingPrintUnitIds.length}
+          etiqueta{pendingPrintUnitIds.length !== 1 ? "s" : ""})
+        </p>
+        <p class="text-xs text-muted-foreground">
+          O histórico auditado só é gravado após você confirmar que a impressão
+          (ou exportação em PDF) foi concluída.
+        </p>
+      </div>
+      <div class="flex items-center gap-2">
+        <Button
+          variant="outline"
+          size="sm"
+          onclick={handleCancelPrintLog}
+          disabled={confirmingPrintLog}
+          data-testid="btn-cancel-print-log"
+        >
+          Não registrar
+        </Button>
+        <Button
+          size="sm"
+          onclick={handleConfirmPrintLog}
+          disabled={confirmingPrintLog}
+          data-testid="btn-confirm-print-log"
+        >
+          {confirmingPrintLog
+            ? "Registrando..."
+            : "Confirmar impressão no histórico"}
+        </Button>
+      </div>
+    </div>
+  {/if}
 
   {#if loading}
     <div
@@ -339,7 +401,7 @@
         </CardHeader>
         <CardContent class="space-y-3">
           <div class="space-y-2">
-            {#each Object.values(PRESETS) as p (p.key)}
+            {#each Object.values(LABEL_PRINT_PRESETS) as p (p.key)}
               <button
                 type="button"
                 data-testid={`preset-${p.key}`}
@@ -362,6 +424,44 @@
                 <p class="mt-1 text-muted-foreground">{p.description}</p>
               </button>
             {/each}
+          </div>
+
+          <div class="border-t border-border pt-3 space-y-2 text-xs">
+            <span class="font-semibold text-foreground"
+              >Calibração Fina (Deslocamento em mm):</span
+            >
+            <div class="grid grid-cols-2 gap-2">
+              <label class="space-y-1">
+                <span class="text-muted-foreground">Deslocamento X (mm)</span>
+                <input
+                  type="number"
+                  step="0.5"
+                  min="-20"
+                  max="20"
+                  data-testid="input-calibration-x"
+                  bind:value={offsetXmm}
+                  class="w-full rounded-md border border-input bg-background px-2 py-1 text-xs text-foreground"
+                />
+              </label>
+              <label class="space-y-1">
+                <span class="text-muted-foreground">Deslocamento Y (mm)</span>
+                <input
+                  type="number"
+                  step="0.5"
+                  min="-20"
+                  max="20"
+                  data-testid="input-calibration-y"
+                  bind:value={offsetYmm}
+                  class="w-full rounded-md border border-input bg-background px-2 py-1 text-xs text-foreground"
+                />
+              </label>
+            </div>
+            <p class="text-[11px] text-muted-foreground">
+              Regra <code>@page</code> ativa:
+              <code class="font-mono"
+                >{activePreset.page_width_mm}mm × {activePreset.page_height_mm}mm</code
+              >
+            </p>
           </div>
 
           <div class="border-t border-border pt-3 space-y-2 text-xs">
@@ -551,21 +651,43 @@
       class="print-area rounded-xl border border-border bg-card p-6 overflow-x-auto shadow-sm"
       data-testid="printable-labels-container"
     >
-      {#if selectedUnits.length === 0}
+      {#if calibrationMode}
+        <div
+          class="print-calibration-layer border border-dashed border-foreground p-2 text-xs text-foreground"
+          style="width: {activePreset.page_width_mm}mm; height: {activePreset.page_height_mm}mm; box-sizing: border-box;"
+        >
+          <p class="font-bold">
+            Página de Calibração EventRent — {activePreset.name}
+          </p>
+          <p>
+            Página: {activePreset.page_width_mm} × {activePreset.page_height_mm}
+            mm | Etiqueta: {activePreset.width_mm} × {activePreset.height_mm} mm |
+            Deslocamento aplicado: X={offsetXmm}mm, Y={offsetYmm}mm
+          </p>
+          <p class="mt-1 text-muted-foreground">
+            Margens: topo {activePreset.top_margin_mm} mm, esquerda
+            {activePreset.left_margin_mm} mm | Grade: {activePreset.columns} col ×
+            {activePreset.rows} lin
+          </p>
+        </div>
+      {:else if selectedUnits.length === 0}
         <div class="py-12 text-center text-sm text-muted-foreground">
           Nenhuma unidade selecionada para visualização de etiquetas.
         </div>
       {:else}
         <div
-          class="labels-grid flex flex-wrap gap-4 items-start"
+          class="labels-grid print-calibration-layer flex flex-wrap gap-4 items-start"
           class:sheet-grid={activePreset.media_type === "sheet_a4"}
         >
-          {#each selectedUnits as u (u.unit.id)}
+          {#each selectedUnits as u, idx (u.unit.id)}
             {@const qrSvg = qrCache[u.unit.id]}
             {@const barcodeSvg = barcodeCache[u.unit.patrimony_tag]}
+            {@const pos = computedPositions[idx]}
 
             <div
               class="label-card label-page-break flex flex-col justify-between border border-border bg-background p-2 rounded text-foreground overflow-hidden"
+              data-pos-x={pos?.x_mm ?? 0}
+              data-pos-y={pos?.y_mm ?? 0}
               style="width: {activePreset.width_mm}mm; height: {activePreset.height_mm}mm; box-sizing: border-box;"
             >
               <!-- Cabeçalho da Etiqueta -->

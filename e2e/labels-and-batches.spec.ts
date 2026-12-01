@@ -210,8 +210,24 @@ test.describe("Fluxo E2E — Lotes de Tombamento, Contêineres e Impressão de E
     await expect(printArea).toBeVisible();
     await expect(printArea.locator(".label-card").first()).toBeVisible();
 
-    // Botão de impressão habilitado
+    // Botão de impressão habilitado + calibração X/Y + registro SÓ após confirmação
+    await page.getByTestId("input-calibration-x").fill("1.5");
+    await page.getByTestId("input-calibration-y").fill("-1");
+
+    await page.evaluate(() => {
+      window.print = () => {};
+    });
+
     const printBtn = page.getByTestId("btn-print-labels");
     await expect(printBtn).toBeEnabled();
+    await printBtn.click();
+
+    // Antes de confirmar, o banner aparece e o log ainda não foi gravado
+    await expect(page.getByTestId("print-confirmation-banner")).toBeVisible();
+    await expect(page.getByTestId("table-print-logs")).toHaveCount(0);
+
+    // Após confirmar explicitamente, o log é gravado e exibido na tabela
+    await page.getByTestId("btn-confirm-print-log").click();
+    await expect(page.getByTestId("table-print-logs")).toBeVisible();
   });
 });

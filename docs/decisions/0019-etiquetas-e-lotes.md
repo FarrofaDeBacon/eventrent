@@ -130,9 +130,28 @@ Para possibilitar o acondicionamento físico e movimentação agrupada de equipa
   - Ao transferir um contêiner para outro depósito (`transfer_container`), o sistema executa dentro de transação atômica:
     - Atualização do `current_warehouse_id` do contêiner.
     - Atualização do `warehouse_id` de todas as unidades contidas nele.
-    - Registro de movimentações `TransferOut` e `TransferIn` no livro-razão `stock_movement` para cada unidade empacotada.
+    - Registro de uma movimentação `TransferOut` no livro-razão `stock_movement` para cada unidade empacotada (com `reference_id = container.id`).
     - Ajuste dos saldos de estoque correspondentes na origem e destino.
-  - A exclusão ou baixa de um contêiner é sumariamente bloqueada se ainda houver unidades físicas associadas a ele (`container_id IS NOT NULL`).
+  - A exclusão ou baixa de um contêiner é sumariamente bloqueada se ainda houver unidades físicas associadas a ele (`container_id IS NOT NULL`). Contêineres nunca são apagados fisicamente (`ON DELETE RESTRICT`).
+
+---
+
+### 5. Presets de Folhas Pré-Cortadas e Fontes dos Fabricantes
+
+As medidas em milímetros usadas pelo motor de grade (`src/lib/utils/label-print-grid.ts`) foram conferidas nas especificações técnicas oficiais dos fabricantes:
+
+| Preset                   | Fonte Técnica (Fabricante)                                                               | Papel (mm)            | Grade (Col × Lin) | Etiqueta (L × A mm) | Margem Topo / Esq. (mm) | Passo H / V (mm) |
+| ------------------------ | ---------------------------------------------------------------------------------------- | --------------------- | ----------------- | ------------------- | ----------------------- | ---------------- |
+| **Rolo 50×30**           | Padrão térmico contínuo (Zebra/Argox/Elgin)                                              | 50,0 × 30,0           | 1 × 1             | 50,0 × 30,0         | 0,0 / 0,0               | 50,0 / 30,0      |
+| **Rolo 60×40**           | Padrão térmico contínuo                                                                  | 60,0 × 40,0           | 1 × 1             | 60,0 × 40,0         | 0,0 / 0,0               | 60,0 / 40,0      |
+| **Rolo 100×50**          | Padrão térmico contínuo                                                                  | 100,0 × 50,0          | 1 × 1             | 100,0 × 50,0        | 0,0 / 0,0               | 100,0 / 50,0     |
+| **Pimaco A4255 / A4355** | Catálogo Técnico Pimaco/BIC Brasil (`pimaco.com.br`, ref. A4255 / A4355)                 | A4 (210,0 × 297,0)    | 3 × 9 (27 etq)    | 63,5 × 31,0         | 9,0 / 7,2               | 66,05 / 31,0     |
+| **Pimaco A4251 / A4351** | Catálogo Técnico Pimaco/BIC Brasil (`pimaco.com.br`, ref. A4251 / A4351)                 | A4 (210,0 × 297,0)    | 5 × 13 (65 etq)   | 38,2 × 21,2         | 10,7 / 4,7              | 40,6 / 21,2      |
+| **Pimaco 6180**          | Catálogo Técnico Pimaco/BIC Brasil (`pimaco.com.br`, ref. 6180 / equivalente Avery 5160) | Carta (215,9 × 279,4) | 3 × 10 (30 etq)   | 66,7 × 25,4         | 12,7 / 4,8              | 69,85 / 25,4     |
+| **Pimaco 6182**          | Catálogo Técnico Pimaco/BIC Brasil (`pimaco.com.br`, ref. 6182 / equivalente Avery 5162) | Carta (215,9 × 279,4) | 2 × 7 (14 etq)    | 101,6 × 33,9        | 21,2 / 4,0              | 106,4 / 33,9     |
+
+- **Calibração**: O usuário pode ajustar deslocamentos `offsetXmm` e `offsetYmm` (faixa segura de `-20` a `+20` mm) e imprimir uma página de calibração sem gravar no `label_print_log`.
+- **Confirmação de Impressão**: O registro em `label_print_log` é gravado **somente após confirmação explícita do usuário** depois do diálogo de impressão do sistema.
 
 ---
 
