@@ -76,9 +76,81 @@ CREATE INDEX idx_equipment_container_tenant_warehouse
     ON equipment_container (tenant_id, current_warehouse_id)
     WHERE deleted_at IS NULL;
 
--- 5. Vínculo de Unidade Física com Lote e Contêiner (equipment_unit)
-ALTER TABLE equipment_unit ADD COLUMN batch_id TEXT REFERENCES unit_batch(id) ON DELETE SET NULL;
-ALTER TABLE equipment_unit ADD COLUMN container_id TEXT REFERENCES equipment_container(id) ON DELETE SET NULL;
+-- 5. Vínculo de Unidade Física com Lote e Contêiner via FKs Compostas Multitenant (equipment_unit)
+-- Reconstrução segura preservando dados existentes de equipment_unit e stock_movement (mesmo padrão da migração 0005),
+-- garantindo FKs compostas (tenant_id, batch_id) e (tenant_id, container_id) com ON DELETE RESTRICT (sem ON DELETE SET NULL).
+CREATE TABLE _mig_stock_movement AS SELECT * FROM stock_movement;
+CREATE TABLE _mig_equipment_unit AS SELECT * FROM equipment_unit;
+
+DROP TABLE stock_movement;
+DROP TABLE equipment_unit;
+
+CREATE TABLE equipment_unit (
+    id TEXT PRIMARY KEY NOT NULL,
+    tenant_id TEXT NOT NULL,
+    equipment_model_id TEXT NOT NULL,
+    warehouse_id TEXT NOT NULL,
+    patrimony_tag TEXT NOT NULL,
+    serial_number TEXT,
+    status TEXT NOT NULL DEFAULT 'available' CHECK (status IN ('available', 'maintenance', 'damaged', 'lost', 'decommissioned')),
+    physical_condition TEXT NOT NULL DEFAULT 'good' CHECK (physical_condition IN ('new', 'good', 'fair', 'poor', 'damaged')),
+    notes TEXT,
+    acquisition_date TEXT,
+    warranty_expires_at TEXT,
+    acquisition_cost_cents INTEGER CHECK (acquisition_cost_cents IS NULL OR acquisition_cost_cents >= 0),
+    supplier_id TEXT,
+    invoice_number TEXT,
+    origin TEXT NOT NULL DEFAULT 'own' CHECK (origin IN ('own', 'third_party')),
+    return_by TEXT,
+    usage_hours INTEGER NOT NULL DEFAULT 0 CHECK (usage_hours >= 0),
+    location_note TEXT,
+    batch_id TEXT,
+    container_id TEXT,
+    active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    deleted_at TEXT,
+    created_by TEXT,
+    FOREIGN KEY (tenant_id) REFERENCES tenant(id) ON DELETE CASCADE,
+    FOREIGN KEY (tenant_id, equipment_model_id) REFERENCES equipment_model(tenant_id, id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id, warehouse_id) REFERENCES warehouse(tenant_id, id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id, supplier_id) REFERENCES customer(tenant_id, id) ON DELETE SET NULL,
+    FOREIGN KEY (tenant_id, batch_id) REFERENCES unit_batch(tenant_id, id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id, container_id) REFERENCES equipment_container(tenant_id, id) ON DELETE RESTRICT,
+    FOREIGN KEY (created_by) REFERENCES app_user(id) ON DELETE SET NULL,
+    UNIQUE (tenant_id, id)
+);
+
+INSERT INTO equipment_unit (
+    id, tenant_id, equipment_model_id, warehouse_id, patrimony_tag, serial_number,
+    status, physical_condition, notes, acquisition_date, warranty_expires_at,
+    acquisition_cost_cents, supplier_id, invoice_number, origin, return_by,
+    usage_hours, location_note, batch_id, container_id, active, created_at, updated_at, deleted_at, created_by
+)
+SELECT
+    id, tenant_id, equipment_model_id, warehouse_id, patrimony_tag, serial_number,
+    status, physical_condition, notes, acquisition_date, warranty_expires_at,
+    acquisition_cost_cents, supplier_id, invoice_number, origin, return_by,
+    usage_hours, location_note, NULL, NULL, active, created_at, updated_at, deleted_at, created_by
+FROM _mig_equipment_unit;
+
+DROP TABLE _mig_equipment_unit;
+
+CREATE UNIQUE INDEX idx_equipment_unit_tenant_patrimony_active
+    ON equipment_unit (tenant_id, patrimony_tag)
+    WHERE deleted_at IS NULL;
+
+CREATE UNIQUE INDEX idx_equipment_unit_tenant_model_serial_active
+    ON equipment_unit (tenant_id, equipment_model_id, serial_number)
+    WHERE serial_number IS NOT NULL AND deleted_at IS NULL;
+
+CREATE INDEX idx_equipment_unit_tenant_model_status
+    ON equipment_unit (tenant_id, equipment_model_id, status)
+    WHERE deleted_at IS NULL;
+
+CREATE INDEX idx_equipment_unit_tenant_warehouse
+    ON equipment_unit (tenant_id, warehouse_id)
+    WHERE deleted_at IS NULL;
 
 CREATE INDEX idx_equipment_unit_tenant_batch
     ON equipment_unit (tenant_id, batch_id)
@@ -87,6 +159,72 @@ CREATE INDEX idx_equipment_unit_tenant_batch
 CREATE INDEX idx_equipment_unit_tenant_container
     ON equipment_unit (tenant_id, container_id)
     WHERE container_id IS NOT NULL;
+
+CREATE TABLE stock_movement (
+    id TEXT PRIMARY KEY NOT NULL,
+    tenant_id TEXT NOT NULL,
+    equipment_model_id TEXT NOT NULL,
+    equipment_unit_id TEXT,
+    from_warehouse_id TEXT,
+    to_warehouse_id TEXT,
+    movement_type TEXT NOT NULL CHECK (movement_type IN (
+        'purchase_in',
+        'return_in',
+        'transfer_out',
+        'transfer_in',
+        'recovery_in',
+        'status_change',
+        'loss_out',
+        'decommission_out',
+        'adjustment_in',
+        'adjustment_out'
+    )),
+    quantity INTEGER NOT NULL CHECK (quantity > 0),
+    previous_unit_status TEXT,
+    new_unit_status TEXT,
+    reason TEXT NOT NULL,
+    reference_id TEXT,
+    performed_by_user_id TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (tenant_id) REFERENCES tenant(id) ON DELETE CASCADE,
+    FOREIGN KEY (tenant_id, equipment_model_id) REFERENCES equipment_model(tenant_id, id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id, equipment_unit_id) REFERENCES equipment_unit(tenant_id, id) ON DELETE SET NULL,
+    FOREIGN KEY (tenant_id, from_warehouse_id) REFERENCES warehouse(tenant_id, id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id, to_warehouse_id) REFERENCES warehouse(tenant_id, id) ON DELETE RESTRICT,
+    FOREIGN KEY (performed_by_user_id) REFERENCES app_user(id) ON DELETE RESTRICT,
+    UNIQUE (tenant_id, id)
+);
+
+INSERT INTO stock_movement (
+    id, tenant_id, equipment_model_id, equipment_unit_id, from_warehouse_id, to_warehouse_id,
+    movement_type, quantity, previous_unit_status, new_unit_status, reason, reference_id,
+    performed_by_user_id, created_at
+)
+SELECT
+    id, tenant_id, equipment_model_id, equipment_unit_id, from_warehouse_id, to_warehouse_id,
+    movement_type, quantity, previous_unit_status, new_unit_status, reason, reference_id,
+    performed_by_user_id, created_at
+FROM _mig_stock_movement;
+
+DROP TABLE _mig_stock_movement;
+
+CREATE INDEX idx_stock_movement_tenant_model_created
+    ON stock_movement (tenant_id, equipment_model_id, created_at);
+
+CREATE INDEX idx_stock_movement_tenant_unit
+    ON stock_movement (tenant_id, equipment_unit_id);
+
+CREATE TRIGGER trg_stock_movement_no_update
+BEFORE UPDATE ON stock_movement
+BEGIN
+    SELECT RAISE(ABORT, 'Operação proibida: stock_movement é imutável (append-only)');
+END;
+
+CREATE TRIGGER trg_stock_movement_no_delete
+BEFORE DELETE ON stock_movement
+BEGIN
+    SELECT RAISE(ABORT, 'Operação proibida: registros de stock_movement não podem ser excluídos');
+END;
 
 -- 6. Modelos de Etiqueta e Presets Físicos (label_template)
 CREATE TABLE label_template (
@@ -138,8 +276,8 @@ CREATE TABLE label_print_log (
     printed_by TEXT NOT NULL,
     printed_at TEXT NOT NULL,
     FOREIGN KEY (tenant_id) REFERENCES tenant(id) ON DELETE CASCADE,
-    FOREIGN KEY (template_id) REFERENCES label_template(id) ON DELETE SET NULL,
-    FOREIGN KEY (batch_id) REFERENCES unit_batch(id) ON DELETE SET NULL,
+    FOREIGN KEY (tenant_id, template_id) REFERENCES label_template(tenant_id, id) ON DELETE RESTRICT,
+    FOREIGN KEY (tenant_id, batch_id) REFERENCES unit_batch(tenant_id, id) ON DELETE RESTRICT,
     FOREIGN KEY (printed_by) REFERENCES app_user(id) ON DELETE RESTRICT,
     UNIQUE (tenant_id, id)
 );

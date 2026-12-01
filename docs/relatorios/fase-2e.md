@@ -71,7 +71,7 @@ As migrações históricas `0001` a `0011` foram rigorosamente mantidas congelad
 ### 3.1. Motor de Esquema de Etiquetas e Tokens (Rust Core)
 
 <!-- prettier-ignore -->
-<!-- snippet: crates/core/src/domain/labels.rs:188-216 -->
+<!-- snippet: crates/core/src/domain/labels.rs:188-216@31f9fc7 -->
 ```rust
                 let abs_start = cursor + start;
                 if let Some(end) = trimmed[abs_start..].find('}') {
@@ -107,7 +107,7 @@ As migrações históricas `0001` a `0011` foram rigorosamente mantidas congelad
 ### 3.2. Geração Vetorial de QR Code no Backend Rust
 
 <!-- prettier-ignore -->
-<!-- snippet: crates/core/src/domain/labels.rs:488-518 -->
+<!-- snippet: crates/core/src/domain/labels.rs:488-518@31f9fc7 -->
 ```rust
     pub include_serial_number: Option<bool>,
     pub custom_css: Option<String>,
@@ -145,7 +145,7 @@ pub struct UpdateLabelTemplateInput {
 ### 3.3. Motor de Geração Code 128B em TypeScript Puro
 
 <!-- prettier-ignore -->
-<!-- snippet: src/lib/utils/barcode128.ts:139-166 -->
+<!-- snippet: src/lib/utils/barcode128.ts:139-166@31f9fc7 -->
 ```typescript
 export function computeCode128BChecksum(text: string): number {
   if (text.length === 0) {
@@ -180,7 +180,7 @@ export function encodeCode128B(text: string): {
 ### 3.4. Migração `0012_labels_and_batches.sql`: Contadores Atômicos e Contêineres
 
 <!-- prettier-ignore -->
-<!-- snippet: crates/store-sqlite/migrations/0012_labels_and_batches.sql:20-47 -->
+<!-- snippet: crates/store-sqlite/migrations/0012_labels_and_batches.sql:20-47@31f9fc7 -->
 ```sql
 ALTER TABLE equipment_category ADD COLUMN label_pattern TEXT;
 

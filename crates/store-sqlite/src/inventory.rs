@@ -1183,14 +1183,6 @@ impl InventoryStore for SqliteStore {
             )));
         }
 
-        let unassign_query = sqlx::query(
-            "UPDATE equipment_unit SET container_id = NULL, updated_at = ? WHERE tenant_id = ? AND container_id = ? AND deleted_at IS NULL",
-        )
-        .bind(&now)
-        .bind(tenant_id)
-        .bind(id);
-        self.execute(unassign_query).await?;
-
         Ok(())
     }
 

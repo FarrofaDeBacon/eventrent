@@ -9725,4 +9725,183 @@ mod tests {
             "Trigger deve impedir DELETE em label_print_log"
         );
     }
+
+    #[tokio::test]
+    async fn test_r2_composite_fk_rejects_cross_tenant_container_and_batch() {
+        let pool = init_memory_db().await.unwrap();
+        let store = SqliteStore::new(pool.clone()).into_bundle();
+        let tenant_a = ensure_default_tenant(store.tenants.as_ref(), store.branding.as_ref())
+            .await
+            .unwrap();
+        contract_system_roles(&store, &tenant_a).await;
+        let wh_a = eventrent_core::ensure_default_inventory(&tenant_a, store.inventory.as_ref())
+            .await
+            .unwrap();
+
+        let now = Utc::now().to_rfc3339();
+        let tenant_b = "tenant_b_isolation_r2";
+        sqlx::query(
+            "INSERT INTO tenant (id, tenant_id, name, slug, created_at, updated_at)
+             VALUES (?, ?, 'Empresa B', 'empresa-b', ?, ?)",
+        )
+        .bind(tenant_b)
+        .bind(tenant_b)
+        .bind(&now)
+        .bind(&now)
+        .execute(&pool)
+        .await
+        .unwrap();
+        contract_system_roles(&store, tenant_b).await;
+        let wh_b = eventrent_core::ensure_default_inventory(tenant_b, store.inventory.as_ref())
+            .await
+            .unwrap();
+
+        // Provisiona categoria, modelo, usuário, lote e contêiner em Tenant A e Tenant B
+        for (tid, suffix) in [(&tenant_a as &str, "a"), (tenant_b, "b")] {
+            sqlx::query(
+                "INSERT INTO equipment_category (id, tenant_id, name, name_normalized, created_at, updated_at)
+                 VALUES (?, ?, 'Som', 'som', ?, ?)",
+            )
+            .bind(format!("cat_{suffix}"))
+            .bind(tid)
+            .bind(&now)
+            .bind(&now)
+            .execute(&pool)
+            .await
+            .unwrap();
+
+            sqlx::query(
+                "INSERT INTO equipment_model (id, tenant_id, category_id, name, name_sort, search_text, control_mode, created_at, updated_at)
+                 VALUES (?, ?, ?, 'Caixa Ativa', 'caixa ativa', 'caixa ativa', 'serialized', ?, ?)",
+            )
+            .bind(format!("mod_{suffix}"))
+            .bind(tid)
+            .bind(format!("cat_{suffix}"))
+            .bind(&now)
+            .bind(&now)
+            .execute(&pool)
+            .await
+            .unwrap();
+
+            let role_id: String =
+                sqlx::query_scalar("SELECT id FROM role WHERE tenant_id = ? LIMIT 1")
+                    .bind(tid)
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+
+            sqlx::query(
+                "INSERT INTO app_user (id, tenant_id, name, email, password_hash, role_id, active, created_at, updated_at)
+                 VALUES (?, ?, 'Op', ?, 'hash', ?, 1, ?, ?)",
+            )
+            .bind(format!("usr_{suffix}"))
+            .bind(tid)
+            .bind(format!("op_{suffix}@test.local"))
+            .bind(&role_id)
+            .bind(&now)
+            .bind(&now)
+            .execute(&pool)
+            .await
+            .unwrap();
+
+            sqlx::query(
+                "INSERT INTO unit_batch (id, tenant_id, equipment_model_id, quantity, prefix_applied, created_at, created_by)
+                 VALUES (?, ?, ?, 2, 'EQ', ?, ?)",
+            )
+            .bind(format!("batch_{suffix}"))
+            .bind(tid)
+            .bind(format!("mod_{suffix}"))
+            .bind(&now)
+            .bind(format!("usr_{suffix}"))
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+
+        sqlx::query(
+            "INSERT INTO equipment_container (id, tenant_id, code, name, container_type, capacity, current_warehouse_id, created_at, updated_at)
+             VALUES ('cont_a', ?, 'CASE-A1', 'Case A', 'flight_case', 4, ?, ?, ?)",
+        )
+        .bind(&tenant_a)
+        .bind(&wh_a.id)
+        .bind(&now)
+        .bind(&now)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        sqlx::query(
+            "INSERT INTO equipment_container (id, tenant_id, code, name, container_type, capacity, current_warehouse_id, created_at, updated_at)
+             VALUES ('cont_b', ?, 'CASE-B1', 'Case B', 'flight_case', 4, ?, ?, ?)",
+        )
+        .bind(tenant_b)
+        .bind(&wh_b.id)
+        .bind(&now)
+        .bind(&now)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        // 1. Unidade do Tenant A apontando para contêiner do Tenant B DEVE ser rejeitada pela FK composta
+        let cross_container_err = sqlx::query(
+            "INSERT INTO equipment_unit (id, tenant_id, equipment_model_id, warehouse_id, patrimony_tag, container_id, created_at, updated_at)
+             VALUES ('unit_cross_c', ?, 'mod_a', ?, 'EQ000001', 'cont_b', ?, ?)",
+        )
+        .bind(&tenant_a)
+        .bind(&wh_a.id)
+        .bind(&now)
+        .bind(&now)
+        .execute(&pool)
+        .await;
+        assert!(
+            cross_container_err.is_err(),
+            "FK composta (tenant_id, container_id) deve rejeitar contêiner de outro tenant"
+        );
+
+        // 2. Unidade do Tenant A apontando para lote do Tenant B DEVE ser rejeitada pela FK composta
+        let cross_batch_err = sqlx::query(
+            "INSERT INTO equipment_unit (id, tenant_id, equipment_model_id, warehouse_id, patrimony_tag, batch_id, created_at, updated_at)
+             VALUES ('unit_cross_b', ?, 'mod_a', ?, 'EQ000002', 'batch_b', ?, ?)",
+        )
+        .bind(&tenant_a)
+        .bind(&wh_a.id)
+        .bind(&now)
+        .bind(&now)
+        .execute(&pool)
+        .await;
+        assert!(
+            cross_batch_err.is_err(),
+            "FK composta (tenant_id, batch_id) deve rejeitar lote de outro tenant"
+        );
+
+        // 3. Unidade do Tenant A com lote e contêiner do próprio Tenant A funciona
+        sqlx::query(
+            "INSERT INTO equipment_unit (id, tenant_id, equipment_model_id, warehouse_id, patrimony_tag, batch_id, container_id, created_at, updated_at)
+             VALUES ('unit_ok_a', ?, 'mod_a', ?, 'EQ000003', 'batch_a', 'cont_a', ?, ?)",
+        )
+        .bind(&tenant_a)
+        .bind(&wh_a.id)
+        .bind(&now)
+        .bind(&now)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        // 4. Sem ON DELETE SET NULL: apagar lote ou contêiner referenciado é rejeitado (ON DELETE RESTRICT)
+        let del_batch_err = sqlx::query("DELETE FROM unit_batch WHERE id = 'batch_a'")
+            .execute(&pool)
+            .await;
+        assert!(
+            del_batch_err.is_err(),
+            "ON DELETE RESTRICT deve impedir remoção física de unit_batch referenciado"
+        );
+
+        let del_cont_err = sqlx::query("DELETE FROM equipment_container WHERE id = 'cont_a'")
+            .execute(&pool)
+            .await;
+        assert!(
+            del_cont_err.is_err(),
+            "ON DELETE RESTRICT deve impedir remoção física de equipment_container referenciado"
+        );
+    }
 }

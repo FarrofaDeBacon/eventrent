@@ -1965,6 +1965,18 @@ impl CoreServices {
             .await?
             .ok_or_else(|| CoreError::NotFound(format!("Contêiner '{id}' não encontrado.")))?;
 
+        let units_count = self
+            .stores
+            .inventory
+            .count_container_units(&session.tenant_id, id)
+            .await?;
+        if units_count > 0 {
+            return Err(CoreError::Validation(format!(
+                "Não é possível baixar o contêiner '{}': ainda existem {units_count} unidade(s) acondicionada(s) nele.",
+                container.code
+            )));
+        }
+
         self.stores
             .inventory
             .delete_container(&session.tenant_id, id)
