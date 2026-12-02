@@ -11505,4 +11505,269 @@ mod tests {
         let _ = std::fs::remove_file(db_path.with_extension("db-wal"));
         let _ = std::fs::remove_file(db_path.with_extension("db-shm"));
     }
+
+    #[tokio::test]
+    async fn test_r2_1_get_label_payloads_units_batch_containers_and_isolation() {
+        use eventrent_core::{
+            ContainerType, ControlMode, CreateCategoryInput, CreateEquipmentContainerInput,
+            CreateEquipmentModelInput, CreateUnitBatchInput, GetLabelPayloadsInput,
+            LabelEntityKind, PhysicalCondition, SessionInfo, UpdateBrandingInput,
+            PERM_CATALOG_MANAGE, PERM_CATALOG_READ, PERM_INVENTORY_MANAGE, PERM_INVENTORY_READ,
+        };
+
+        let pool = init_memory_db().await.unwrap();
+        let store = SqliteStore::new(pool.clone()).into_bundle();
+        let tenant_a = ensure_default_tenant(store.tenants.as_ref(), store.branding.as_ref())
+            .await
+            .unwrap();
+        contract_system_roles(&store, &tenant_a).await;
+        let wh_a = eventrent_core::ensure_default_inventory(&tenant_a, store.inventory.as_ref())
+            .await
+            .unwrap();
+
+        // Atualiza branding público do Tenant A
+        store
+            .branding
+            .save(
+                &tenant_a,
+                &UpdateBrandingInput {
+                    company_name: "Luz & Som Locadora".into(),
+                    primary_color: "#2563eb".into(),
+                    secondary_color: "#1e293b".into(),
+                    accent_color: "#f59e0b".into(),
+                    logo_url: None,
+                    logo_dark_url: None,
+                    icon_url: None,
+                },
+            )
+            .await
+            .unwrap();
+
+        let now = Utc::now().to_rfc3339();
+        let user_a = Uuid::now_v7().to_string();
+        sqlx::query(
+            "INSERT INTO app_user (id, tenant_id, name, email, password_hash, role_id, active, created_at, updated_at)
+             VALUES (?, ?, 'Owner A', 'a@r21.local', 'hash', (SELECT id FROM role WHERE tenant_id = ? AND slug = 'owner'), 1, ?, ?)",
+        )
+        .bind(&user_a).bind(&tenant_a).bind(&tenant_a).bind(&now).bind(&now)
+        .execute(&pool).await.unwrap();
+
+        let sess_a = SessionInfo {
+            user_id: user_a,
+            tenant_id: tenant_a.clone(),
+            name: "Owner A".into(),
+            email: "a@r21.local".into(),
+            role_id: "role_a".into(),
+            role_name: "Proprietário".into(),
+            role_slug: "owner".into(),
+            permissions: vec![
+                PERM_CATALOG_READ.into(),
+                PERM_CATALOG_MANAGE.into(),
+                PERM_INVENTORY_READ.into(),
+                PERM_INVENTORY_MANAGE.into(),
+                "finance:read".into(),
+                "finance:manage".into(),
+            ],
+            authenticated_at: now.clone(),
+            last_activity_at: now.clone(),
+            inactivity_timeout_minutes: 60,
+            auth_epoch: 1,
+        };
+
+        // Tenant B isolado
+        let tenant_b = Uuid::now_v7().to_string();
+        sqlx::query("INSERT INTO tenant (id, tenant_id, name, slug, created_at, updated_at) VALUES (?, ?, 'Locadora B', 'locadora-b-r21', ?, ?)")
+            .bind(&tenant_b).bind(&tenant_b).bind(&now).bind(&now)
+            .execute(&pool).await.unwrap();
+        let sess_b = SessionInfo {
+            user_id: Uuid::now_v7().to_string(),
+            tenant_id: tenant_b.clone(),
+            name: "Owner B".into(),
+            email: "b@r21.local".into(),
+            role_id: "role_b".into(),
+            role_name: "Proprietário".into(),
+            role_slug: "owner".into(),
+            permissions: vec![PERM_INVENTORY_READ.into()],
+            authenticated_at: now.clone(),
+            last_activity_at: now.clone(),
+            inactivity_timeout_minutes: 60,
+            auth_epoch: 1,
+        };
+
+        let services = CoreServices::new(store.clone());
+
+        let cat_a = services
+            .create_category(
+                &sess_a,
+                &CreateCategoryInput {
+                    parent_id: None,
+                    name: "Iluminação".into(),
+                    description: None,
+                    sort_order: 1,
+                    label_code: Some("ILUM".into()),
+                    label_pattern: Some("{CAT}-{SEQ:4}".into()),
+                    active: true,
+                },
+            )
+            .await
+            .unwrap();
+
+        let mod_a = services
+            .create_equipment_model(
+                &sess_a,
+                &CreateEquipmentModelInput {
+                    category_id: cat_a.id.clone(),
+                    brand_id: None,
+                    name: "Par LED 18x12W".into(),
+                    model_code: Some("PLI-1812".into()),
+                    sku: None,
+                    ean: None,
+                    ncm: None,
+                    description: None,
+                    control_mode: ControlMode::Serialized,
+                    weight_kg: None,
+                    length_cm: None,
+                    width_cm: None,
+                    height_cm: None,
+                    power_watts: None,
+                    voltage: None,
+                    amperage: None,
+                    requires_case: true,
+                    units_per_case: Some(10),
+                    daily_rate_cents: None,
+                    replacement_value_cents: None,
+                    cost_price_cents: None,
+                    label_code: Some("PLI".into()),
+                    label_pattern: Some("{MODELO}-{SEQ:4}".into()),
+                    active: true,
+                    attribute_values: vec![],
+                },
+            )
+            .await
+            .unwrap();
+
+        let batch = services
+            .create_unit_batch(
+                &sess_a,
+                &CreateUnitBatchInput {
+                    request_id: Uuid::now_v7().to_string(),
+                    equipment_model_id: mod_a.model.id.clone(),
+                    warehouse_id: wh_a.id.clone(),
+                    quantity: 3,
+                    total_cost_cents: Some(300_000),
+                    cost_price_cents: None,
+                    supplier_id: None,
+                    invoice_number: Some("NF-900".into()),
+                    acquisition_date: Some("2026-11-28".into()),
+                    warranty_expires_at: None,
+                    notes: None,
+                    physical_condition: Some(PhysicalCondition::New),
+                    initial_serial_numbers: Some(vec![
+                        "SN-A1".into(),
+                        "SN-A2".into(),
+                        "SN-A3".into(),
+                    ]),
+                    custom_label_pattern: None,
+                    container_id: None,
+                },
+            )
+            .await
+            .unwrap();
+
+        let container = services
+            .create_container(
+                &sess_a,
+                &CreateEquipmentContainerInput {
+                    code: None,
+                    name: "Case Par LED #1".into(),
+                    container_type: ContainerType::FlightCase,
+                    capacity: Some(10),
+                    current_warehouse_id: wh_a.id.clone(),
+                    notes: None,
+                },
+            )
+            .await
+            .unwrap();
+
+        // 1. Consulta por batch_id + container_ids
+        let payloads = services
+            .get_label_payloads(
+                &sess_a,
+                &GetLabelPayloadsInput {
+                    unit_ids: None,
+                    batch_id: Some(batch.id.clone()),
+                    container_ids: Some(vec![container.id.clone()]),
+                },
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(payloads.len(), 4);
+        assert_eq!(payloads[0].kind, LabelEntityKind::Unit);
+        assert_eq!(payloads[0].patrimony_tag, "PLI-0001");
+        assert_eq!(payloads[0].model_name, "Par LED 18x12W");
+        assert_eq!(payloads[0].category_name.as_deref(), Some("Iluminação"));
+        assert_eq!(payloads[0].serial_number.as_deref(), Some("SN-A1"));
+        assert_eq!(payloads[0].company_name, "Luz & Som Locadora");
+        assert_eq!(payloads[0].qr_text, "ER1:PLI-0001");
+
+        assert_eq!(payloads[3].kind, LabelEntityKind::Container);
+        assert_eq!(payloads[3].patrimony_tag, container.code);
+        assert_eq!(payloads[3].model_name, "Case Par LED #1");
+        assert_eq!(payloads[3].category_name.as_deref(), Some("Flight Case"));
+        assert_eq!(payloads[3].qr_text, format!("ER1:{}", container.code));
+
+        // 2. Consulta por unit_ids específicos (com deduplicação)
+        let uid0 = payloads[0].entity_id.clone();
+        let single = services
+            .get_label_payloads(
+                &sess_a,
+                &GetLabelPayloadsInput {
+                    unit_ids: Some(vec![uid0.clone(), uid0.clone()]),
+                    batch_id: None,
+                    container_ids: None,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(single.len(), 1);
+        assert_eq!(single[0].entity_id, uid0);
+
+        // 3. Isolamento multi-tenant: Tenant B não pode ler payloads de unidades, lote ou contêiner do Tenant A
+        let cross_unit = services
+            .get_label_payloads(
+                &sess_b,
+                &GetLabelPayloadsInput {
+                    unit_ids: Some(vec![uid0]),
+                    batch_id: None,
+                    container_ids: None,
+                },
+            )
+            .await;
+        assert!(matches!(cross_unit, Err(CoreError::NotFound(_))));
+
+        let cross_batch = services
+            .get_label_payloads(
+                &sess_b,
+                &GetLabelPayloadsInput {
+                    unit_ids: None,
+                    batch_id: Some(batch.id),
+                    container_ids: None,
+                },
+            )
+            .await;
+        assert!(matches!(cross_batch, Err(CoreError::NotFound(_))));
+
+        let cross_container = services
+            .get_label_payloads(
+                &sess_b,
+                &GetLabelPayloadsInput {
+                    unit_ids: None,
+                    batch_id: None,
+                    container_ids: Some(vec![container.id]),
+                },
+            )
+            .await;
+        assert!(matches!(cross_container, Err(CoreError::NotFound(_))));
+    }
 }

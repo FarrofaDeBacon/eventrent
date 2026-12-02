@@ -32,6 +32,8 @@ import type {
   UpdateLabelTemplateInput,
   LabelPrintLog,
   RecordLabelPrintLogInput,
+  GetLabelPayloadsInput,
+  LabelPayloadItem,
 } from "./schemas/inventory";
 
 export class TauriInventoryRepository implements InventoryRepository {
@@ -241,5 +243,11 @@ export class TauriInventoryRepository implements InventoryRepository {
 
   async generateQrCodeSvg(payload: string): Promise<string> {
     return invoke<string>("generate_qr_code_svg", { payload });
+  }
+
+  async getLabelPayloads(
+    input: GetLabelPayloadsInput,
+  ): Promise<LabelPayloadItem[]> {
+    return invoke<LabelPayloadItem[]>("get_label_payloads", { input });
   }
 }

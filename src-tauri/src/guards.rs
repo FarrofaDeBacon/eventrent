@@ -439,6 +439,10 @@ pub const COMMAND_REGISTRY: &[CommandDefinition] = &[
         name: "generate_qr_code_svg",
         is_public: false,
     },
+    CommandDefinition {
+        name: "get_label_payloads",
+        is_public: false,
+    },
 ];
 
 /// Guarda central de autenticação para comandos protegidos do Tauri.

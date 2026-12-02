@@ -31,6 +31,8 @@ import type {
   UpdateLabelTemplateInput,
   LabelPrintLog,
   RecordLabelPrintLogInput,
+  GetLabelPayloadsInput,
+  LabelPayloadItem,
 } from "./schemas/inventory";
 
 export class MockInventoryRepository implements InventoryRepository {
@@ -155,6 +157,12 @@ export class MockInventoryRepository implements InventoryRepository {
     }
     if (filter?.active_only) {
       list = list.filter((u) => u.active);
+    }
+    if (filter?.batch_id) {
+      list = list.filter((u) => u.batch_id === filter.batch_id);
+    }
+    if (filter?.container_id) {
+      list = list.filter((u) => u.container_id === filter.container_id);
     }
     if (filter?.search) {
       const q = filter.search.toLowerCase();
@@ -866,5 +874,71 @@ export class MockInventoryRepository implements InventoryRepository {
 
   async generateQrCodeSvg(payload: string): Promise<string> {
     return `<svg viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg" data-payload="${payload}"></svg>`;
+  }
+
+  async getLabelPayloads(
+    input: GetLabelPayloadsInput,
+  ): Promise<LabelPayloadItem[]> {
+    const payloads: LabelPayloadItem[] = [];
+    const seenUnits = new Set<string>();
+
+    const addUnit = (u: EquipmentUnit) => {
+      if (seenUnits.has(u.id)) return;
+      seenUnits.add(u.id);
+      payloads.push({
+        kind: "unit",
+        entity_id: u.id,
+        patrimony_tag: u.patrimony_tag,
+        model_name: `Modelo ${u.equipment_model_id}`,
+        category_name: "Equipamento",
+        serial_number: u.serial_number ?? null,
+        company_name: "EventRent",
+        company_logo_url: null,
+        qr_text: `ER1:${u.patrimony_tag}`,
+      });
+    };
+
+    if (input.batch_id) {
+      for (const u of this.units) {
+        if (!u.deleted_at && u.batch_id === input.batch_id) {
+          addUnit(u);
+        }
+      }
+    }
+
+    if (input.unit_ids) {
+      for (const uid of input.unit_ids) {
+        const u = this.units.find(
+          (item) => item.id === uid && !item.deleted_at,
+        );
+        if (u) addUnit(u);
+      }
+    }
+
+    if (input.container_ids) {
+      const seenContainers = new Set<string>();
+      for (const cid of input.container_ids) {
+        if (seenContainers.has(cid)) continue;
+        seenContainers.add(cid);
+        const c = this.containers.find(
+          (item) => item.id === cid && !item.deleted_at,
+        );
+        if (c) {
+          payloads.push({
+            kind: "container",
+            entity_id: c.id,
+            patrimony_tag: c.code,
+            model_name: c.name,
+            category_name: "Flight Case",
+            serial_number: null,
+            company_name: "EventRent",
+            company_logo_url: null,
+            qr_text: `ER1:${c.code}`,
+          });
+        }
+      }
+    }
+
+    return payloads;
   }
 }

@@ -12,11 +12,12 @@
   } from "lucide-svelte";
   import { toast } from "svelte-sonner";
   import {
-    DEFAULT_COMPANY_NAME,
     getCatalogRepository,
     getInventoryRepository,
+    type EquipmentContainerWithCount,
     type EquipmentModel,
     type EquipmentUnitDetails,
+    type LabelPayloadItem,
     type LabelPrintLog,
     type UnitBatchDetails,
   } from "$lib/data";
@@ -48,12 +49,19 @@
   let models = $state<EquipmentModel[]>([]);
   let batches = $state<UnitBatchDetails[]>([]);
   let units = $state<EquipmentUnitDetails[]>([]);
+  let containers = $state<EquipmentContainerWithCount[]>([]);
   let printLogs = $state<LabelPrintLog[]>([]);
 
   // Filtros de Seleção
   let filterBatchId = $state<string>("");
   let filterModelId = $state<string>("");
   let selectedUnitIds = $state<string[]>([]);
+  let selectedContainerIds = $state<string[]>([]);
+  let useFullBatchPayload = $state(false);
+
+  // Payloads canônicos retornados por get_label_payloads (Rust backend)
+  let labelPayloads = $state<LabelPayloadItem[]>([]);
+  let loadingPayloads = $state(false);
 
   let selectedPresetKey = $state<LabelPresetKey>("roll_50x30");
   let activePreset = $derived(LABEL_PRINT_PRESETS[selectedPresetKey]);
@@ -105,23 +113,40 @@
     error = null;
     try {
       const urlBatchId = page.url.searchParams.get("batch_id") || "";
+      const urlContainerIdsParam =
+        page.url.searchParams.get("container_ids") || "";
+      const urlContainerIds = urlContainerIdsParam
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
 
-      const [mRes, bList, uList, logs] = await Promise.all([
+      const [mRes, bList, uList, cList, logs] = await Promise.all([
         catalogRepo
           .listEquipmentModels({ limit: 500 })
           .catch(() => ({ items: [] })),
         repo.listUnitBatches({ limit: 100 }).catch(() => []),
-        repo.listEquipmentUnits({ limit: 500 }).catch(() => ({ items: [] })),
+        repo
+          .listEquipmentUnits({
+            batch_id: urlBatchId || undefined,
+            limit: 100,
+          })
+          .catch(() => ({ items: [] })),
+        repo.listContainers().catch(() => []),
         repo.listLabelPrintLogs(30).catch(() => []),
       ]);
 
       models = mRes.items.map((i) => i.model);
       batches = bList;
       units = uList.items;
+      containers = cList;
       printLogs = logs;
 
       if (urlBatchId) {
         filterBatchId = urlBatchId;
+        useFullBatchPayload = true;
+      }
+      if (urlContainerIds.length > 0) {
+        selectedContainerIds = urlContainerIds;
       }
     } catch (err) {
       error = err instanceof Error ? err.message : String(err);
@@ -153,21 +178,54 @@
     }
   });
 
-  // Atualiza cache de QR Codes e Barcodes para unidades selecionadas
+  // Carrega payloads canônicos do backend (get_label_payloads) sempre que a seleção mudar
   $effect(() => {
-    const toRender = selectedUnits;
-    if (toRender.length > 0) {
-      generateCodesForUnits(toRender);
+    const uIds = selectedUnitIds;
+    const cIds = selectedContainerIds;
+    const bId = useFullBatchPayload ? filterBatchId : "";
+
+    if (!bId && uIds.length === 0 && cIds.length === 0) {
+      labelPayloads = [];
+      return;
     }
+
+    let cancelled = false;
+    loadingPayloads = true;
+    repo
+      .getLabelPayloads({
+        batch_id: bId || null,
+        unit_ids: bId ? null : uIds.length > 0 ? uIds : null,
+        container_ids: cIds.length > 0 ? cIds : null,
+      })
+      .then((items) => {
+        if (!cancelled) {
+          labelPayloads = items;
+          generateCodesForPayloads(items);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          toast.error(err instanceof Error ? err.message : String(err));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          loadingPayloads = false;
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
   });
 
-  async function generateCodesForUnits(list: EquipmentUnitDetails[]) {
+  async function generateCodesForPayloads(list: LabelPayloadItem[]) {
     const newQr = { ...qrCache };
     const newBarcode = { ...barcodeCache };
 
     for (const item of list) {
-      const tag = item.unit.patrimony_tag;
-      const unitId = item.unit.id;
+      const tag = item.patrimony_tag;
+      const cacheKey = `${item.kind}:${item.entity_id}`;
 
       // Code 128 (Client-side puro)
       if (!newBarcode[tag]) {
@@ -182,12 +240,11 @@
         }
       }
 
-      // QR Code (Backend Rust IPC — conteúdo exato "ER1:<etiqueta>")
-      if (!newQr[unitId]) {
+      // QR Code (Backend Rust IPC — usa exatamente item.qr_text = "ER1:<etiqueta>")
+      if (!newQr[cacheKey]) {
         try {
-          const payload = `ER1:${tag}`;
-          const svg = await repo.generateQrCodeSvg(payload);
-          newQr[unitId] = svg;
+          const svg = await repo.generateQrCodeSvg(item.qr_text);
+          newQr[cacheKey] = svg;
         } catch {
           // fallback
         }
@@ -198,18 +255,17 @@
     barcodeCache = newBarcode;
   }
 
-  let selectedUnits = $derived(
-    units.filter((u) => selectedUnitIds.includes(u.unit.id)),
-  );
+  let totalLabelsSelected = $derived(labelPayloads.length);
 
   let computedPositions = $derived(
-    computeLabelGridPositions(activePreset, selectedUnits.length, {
+    computeLabelGridPositions(activePreset, labelPayloads.length, {
       offsetXmm,
       offsetYmm,
     }),
   );
 
   function toggleUnitSelection(id: string) {
+    useFullBatchPayload = false;
     if (selectedUnitIds.includes(id)) {
       selectedUnitIds = selectedUnitIds.filter((x) => x !== id);
     } else {
@@ -217,24 +273,39 @@
     }
   }
 
+  function toggleContainerSelection(id: string) {
+    if (selectedContainerIds.includes(id)) {
+      selectedContainerIds = selectedContainerIds.filter((x) => x !== id);
+    } else {
+      selectedContainerIds = [...selectedContainerIds, id];
+    }
+  }
+
   function selectAllFiltered() {
+    useFullBatchPayload = Boolean(filterBatchId);
     selectedUnitIds = filteredUnits.map((u) => u.unit.id);
   }
 
   function deselectAll() {
+    useFullBatchPayload = false;
     selectedUnitIds = [];
+    selectedContainerIds = [];
   }
 
   function handlePrint() {
-    if (selectedUnitIds.length === 0) {
-      toast.error("Selecione pelo menos uma unidade para impressão.");
+    if (labelPayloads.length === 0) {
+      toast.error("Selecione pelo menos uma unidade ou case para impressão.");
       return;
     }
 
+    const unitPayloadIds = labelPayloads
+      .filter((p) => p.kind === "unit")
+      .map((p) => p.entity_id);
+
     calibrationMode = false;
-    pendingPrintUnitIds = [...selectedUnitIds];
+    pendingPrintUnitIds = unitPayloadIds;
     pendingPrintBatchId = filterBatchId || undefined;
-    pendingPrintConfirmation = true;
+    pendingPrintConfirmation = unitPayloadIds.length > 0;
 
     // Dispara o diálogo nativo de impressão; o registro em label_print_log
     // é gravado SOMENTE depois que o usuário confirmar explicitamente.
@@ -317,11 +388,11 @@
       </Button>
       <Button
         onclick={handlePrint}
-        disabled={selectedUnitIds.length === 0}
+        disabled={totalLabelsSelected === 0}
         data-testid="btn-print-labels"
       >
         <Printer class="mr-2 h-4 w-4" />
-        Imprimir {selectedUnitIds.length} Etiqueta{selectedUnitIds.length !== 1
+        Imprimir {totalLabelsSelected} Etiqueta{totalLabelsSelected !== 1
           ? "s"
           : ""}
       </Button>
@@ -506,9 +577,65 @@
                 bind:checked={includeCompany}
                 class="rounded border-input text-primary"
               />
-              <span>Identificação da Locadora ({DEFAULT_COMPANY_NAME})</span>
+              <span>Identificação da Locadora (Nome/Logo)</span>
             </label>
           </div>
+          <!-- Grade de Seleção de Contêineres / Flight Cases -->
+          {#if containers.length > 0}
+            <div class="pt-2 border-t border-border space-y-1.5">
+              <div class="flex items-center justify-between text-xs">
+                <span class="font-semibold text-foreground">
+                  Contêineres / Flight Cases ({selectedContainerIds.length} selecionados)
+                </span>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  class="h-6 text-[11px]"
+                  onclick={() => {
+                    selectedContainerIds = containers.map(
+                      (c) => c.container.id,
+                    );
+                  }}
+                >
+                  Selecionar todos ({containers.length})
+                </Button>
+              </div>
+              <div
+                class="max-h-36 overflow-y-auto rounded-md border border-border p-2 space-y-1 bg-background text-xs"
+                data-testid="container-selection-list"
+              >
+                {#each containers as c (c.container.id)}
+                  {@const isSelected = selectedContainerIds.includes(
+                    c.container.id,
+                  )}
+                  <label
+                    class="flex items-center justify-between p-1.5 rounded cursor-pointer transition-colors {isSelected
+                      ? 'bg-primary/10'
+                      : 'hover:bg-muted/40'}"
+                  >
+                    <div class="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onchange={() =>
+                          toggleContainerSelection(c.container.id)}
+                        class="rounded border-input text-primary"
+                      />
+                      <span class="font-mono font-bold text-foreground"
+                        >{c.container.code}</span
+                      >
+                      <span class="text-muted-foreground truncate max-w-xs"
+                        >{c.container.name}</span
+                      >
+                    </div>
+                    <Badge variant="outline" class="text-[10px]">
+                      {c.units_count}/{c.container.capacity} un
+                    </Badge>
+                  </label>
+                {/each}
+              </div>
+            </div>
+          {/if}
         </CardContent>
       </Card>
 
@@ -519,7 +646,10 @@
             <div>
               <CardTitle class="flex items-center gap-2 text-base">
                 <Boxes class="h-4 w-4 text-primary" />
-                Unidades para Impressão ({selectedUnitIds.length} selecionadas)
+                Unidades e Cases para Impressão ({totalLabelsSelected} etiqueta{totalLabelsSelected !==
+                1
+                  ? "s"
+                  : ""})
               </CardTitle>
               <CardDescription class="text-xs">
                 Filtre por lote recente ou modelo para gerar as etiquetas
@@ -561,6 +691,10 @@
                 id="filter-labels-batch"
                 data-testid="select-filter-batch"
                 bind:value={filterBatchId}
+                onchange={() => {
+                  useFullBatchPayload = Boolean(filterBatchId);
+                  selectedUnitIds = [];
+                }}
                 class="w-full rounded-md border border-input bg-background px-3 py-1.5 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
               >
                 <option value="">Todos os lotes</option>
@@ -632,6 +766,62 @@
               {/each}
             {/if}
           </div>
+          <!-- Grade de Seleção de Contêineres / Flight Cases -->
+          {#if containers.length > 0}
+            <div class="pt-2 border-t border-border space-y-1.5">
+              <div class="flex items-center justify-between text-xs">
+                <span class="font-semibold text-foreground">
+                  Contêineres / Flight Cases ({selectedContainerIds.length} selecionados)
+                </span>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  class="h-6 text-[11px]"
+                  onclick={() => {
+                    selectedContainerIds = containers.map(
+                      (c) => c.container.id,
+                    );
+                  }}
+                >
+                  Selecionar todos ({containers.length})
+                </Button>
+              </div>
+              <div
+                class="max-h-36 overflow-y-auto rounded-md border border-border p-2 space-y-1 bg-background text-xs"
+                data-testid="container-selection-list"
+              >
+                {#each containers as c (c.container.id)}
+                  {@const isSelected = selectedContainerIds.includes(
+                    c.container.id,
+                  )}
+                  <label
+                    class="flex items-center justify-between p-1.5 rounded cursor-pointer transition-colors {isSelected
+                      ? 'bg-primary/10'
+                      : 'hover:bg-muted/40'}"
+                  >
+                    <div class="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onchange={() =>
+                          toggleContainerSelection(c.container.id)}
+                        class="rounded border-input text-primary"
+                      />
+                      <span class="font-mono font-bold text-foreground"
+                        >{c.container.code}</span
+                      >
+                      <span class="text-muted-foreground truncate max-w-xs"
+                        >{c.container.name}</span
+                      >
+                    </div>
+                    <Badge variant="outline" class="text-[10px]">
+                      {c.units_count}/{c.container.capacity} un
+                    </Badge>
+                  </label>
+                {/each}
+              </div>
+            </div>
+          {/if}
         </CardContent>
       </Card>
     </div>
@@ -670,22 +860,31 @@
             {activePreset.rows} lin
           </p>
         </div>
-      {:else if selectedUnits.length === 0}
+      {:else if loadingPayloads}
         <div class="py-12 text-center text-sm text-muted-foreground">
-          Nenhuma unidade selecionada para visualização de etiquetas.
+          Carregando payloads oficiais das etiquetas...
+        </div>
+      {:else if labelPayloads.length === 0}
+        <div class="py-12 text-center text-sm text-muted-foreground">
+          Nenhuma unidade ou case selecionado para visualização de etiquetas.
         </div>
       {:else}
         <div
           class="labels-grid print-calibration-layer flex flex-wrap gap-4 items-start"
           class:sheet-grid={activePreset.media_type === "sheet_a4"}
         >
-          {#each selectedUnits as u, idx (u.unit.id)}
-            {@const qrSvg = qrCache[u.unit.id]}
-            {@const barcodeSvg = barcodeCache[u.unit.patrimony_tag]}
+          {#each labelPayloads as item, idx (`${item.kind}:${item.entity_id}`)}
+            {@const cacheKey = `${item.kind}:${item.entity_id}`}
+            {@const qrSvg = qrCache[cacheKey]}
+            {@const barcodeSvg = barcodeCache[item.patrimony_tag]}
             {@const pos = computedPositions[idx]}
 
             <div
               class="label-card label-page-break flex flex-col justify-between border border-border bg-background p-2 rounded text-foreground overflow-hidden"
+              data-testid="rendered-label-card"
+              data-label-kind={item.kind}
+              data-patrimony-tag={item.patrimony_tag}
+              data-qr-text={item.qr_text}
               data-pos-x={pos?.x_mm ?? 0}
               data-pos-y={pos?.y_mm ?? 0}
               style="width: {activePreset.width_mm}mm; height: {activePreset.height_mm}mm; box-sizing: border-box;"
@@ -695,17 +894,26 @@
                 class="flex items-center justify-between gap-1 border-b border-border pb-1"
               >
                 {#if includeCompany}
-                  <span
-                    class="text-[9px] font-bold tracking-tight truncate uppercase"
-                  >
-                    {DEFAULT_COMPANY_NAME}
-                  </span>
+                  <div class="flex items-center gap-1 min-w-0">
+                    {#if item.company_logo_url}
+                      <img
+                        src={item.company_logo_url}
+                        alt={item.company_name}
+                        class="h-3 w-auto object-contain shrink-0"
+                      />
+                    {/if}
+                    <span
+                      class="text-[9px] font-bold tracking-tight truncate uppercase"
+                    >
+                      {item.company_name}
+                    </span>
+                  </div>
                 {/if}
                 {#if includeModelName}
                   <span
                     class="text-[8px] text-muted-foreground truncate font-medium"
                   >
-                    {u.model_name}
+                    {item.model_name}
                   </span>
                 {/if}
               </div>
@@ -735,17 +943,23 @@
                   <span
                     class="font-mono text-xs font-bold tracking-widest text-foreground mt-0.5"
                   >
-                    {u.unit.patrimony_tag}
+                    {item.patrimony_tag}
                   </span>
                 </div>
               </div>
 
               <!-- Rodapé da Etiqueta -->
-              {#if includeSerial && u.unit.serial_number}
+              {#if includeSerial && item.serial_number}
                 <div
                   class="text-[8px] text-muted-foreground font-mono text-center border-t border-border pt-0.5 truncate"
                 >
-                  S/N: {u.unit.serial_number}
+                  S/N: {item.serial_number}
+                </div>
+              {:else if item.category_name}
+                <div
+                  class="text-[8px] text-muted-foreground text-center border-t border-border pt-0.5 truncate"
+                >
+                  {item.category_name}
                 </div>
               {/if}
             </div>

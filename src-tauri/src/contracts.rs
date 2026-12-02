@@ -719,6 +719,11 @@ pub fn build_fixture_for_command(cmd_name: &str) -> Option<ContractFixture> {
             json!("<svg viewBox=\"0 0 120 120\" xmlns=\"http://www.w3.org/2000/svg\"></svg>"),
             standard_errors_for(false, false, true),
         ),
+        "get_label_payloads" => (
+            true,
+            json!([sample_label_payload_item_json()]),
+            standard_errors_for(false, true, true),
+        ),
         _ => return None,
     };
 
@@ -1156,6 +1161,20 @@ fn sample_label_print_log_json() -> serde_json::Value {
         "total_printed": 1,
         "printed_by": "018f0000-0000-7000-8000-000000000002",
         "printed_at": "2026-11-20T10:00:00Z"
+    })
+}
+
+fn sample_label_payload_item_json() -> serde_json::Value {
+    json!({
+        "kind": "unit",
+        "entity_id": "018f0000-0000-7000-8000-000000000090",
+        "patrimony_tag": "PLI-0001",
+        "model_name": "Par LED 18x12W RGBWA+UV",
+        "category_name": "Iluminação",
+        "serial_number": "SN-2026-0001",
+        "company_name": "EventRent Audiovisual",
+        "company_logo_url": null,
+        "qr_text": "ER1:PLI-0001"
     })
 }
 

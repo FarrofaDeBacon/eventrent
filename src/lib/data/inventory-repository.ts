@@ -30,6 +30,8 @@ import type {
   UpdateLabelTemplateInput,
   LabelPrintLog,
   RecordLabelPrintLogInput,
+  GetLabelPayloadsInput,
+  LabelPayloadItem,
 } from "./schemas/inventory";
 
 export interface InventoryRepository {
@@ -102,4 +104,5 @@ export interface InventoryRepository {
   recordLabelPrintLog(input: RecordLabelPrintLogInput): Promise<LabelPrintLog>;
   listLabelPrintLogs(limit?: number): Promise<LabelPrintLog[]>;
   generateQrCodeSvg(payload: string): Promise<string>;
+  getLabelPayloads(input: GetLabelPayloadsInput): Promise<LabelPayloadItem[]>;
 }

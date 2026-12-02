@@ -56,6 +56,7 @@ import {
   EquipmentContainerWithCountSchema,
   LabelTemplateSchema,
   LabelPrintLogSchema,
+  LabelPayloadItemSchema,
 } from "./inventory";
 
 /**
@@ -201,4 +202,5 @@ export const commandReturnSchemas: Record<string, z.ZodTypeAny> = {
   record_label_print_log: LabelPrintLogSchema,
   list_label_print_logs: z.array(LabelPrintLogSchema),
   generate_qr_code_svg: z.string(),
+  get_label_payloads: z.array(LabelPayloadItemSchema),
 };

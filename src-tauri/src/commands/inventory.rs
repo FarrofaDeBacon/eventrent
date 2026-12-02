@@ -4,11 +4,12 @@ use eventrent_core::{
     AssignUnitToContainerInput, CreateEquipmentContainerInput, CreateEquipmentUnitInput,
     CreateLabelTemplateInput, CreateUnitBatchInput, CreateWarehouseInput,
     DecommissionEquipmentUnitInput, EquipmentContainer, EquipmentContainerWithCount, EquipmentUnit,
-    EquipmentUnitDetails, EquipmentUnitFilter, EquipmentUnitListPage, LabelPrintLog, LabelTemplate,
-    PreviewBatchResult, PreviewBatchUnitsInput, RecordLabelPrintLogInput, RecordStockMovementInput,
-    StockBalance, StockMovement, StockMovementFilter, TransferContainerInput, UnitBatch,
-    UnitBatchDetails, UnitBatchFilter, UpdateEquipmentContainerInput, UpdateEquipmentUnitInput,
-    UpdateLabelTemplateInput, UpdateWarehouseInput, Warehouse,
+    EquipmentUnitDetails, EquipmentUnitFilter, EquipmentUnitListPage, GetLabelPayloadsInput,
+    LabelPayloadItem, LabelPrintLog, LabelTemplate, PreviewBatchResult, PreviewBatchUnitsInput,
+    RecordLabelPrintLogInput, RecordStockMovementInput, StockBalance, StockMovement,
+    StockMovementFilter, TransferContainerInput, UnitBatch, UnitBatchDetails, UnitBatchFilter,
+    UpdateEquipmentContainerInput, UpdateEquipmentUnitInput, UpdateLabelTemplateInput,
+    UpdateWarehouseInput, Warehouse,
 };
 use tauri::State;
 
@@ -492,4 +493,17 @@ pub async fn generate_qr_code_svg(
 ) -> Result<String, String> {
     let _session = require_session(&state).await?;
     eventrent_core::generate_qr_code_svg(&payload).map_err(crate::map_core_err)
+}
+
+#[tauri::command]
+pub async fn get_label_payloads(
+    state: State<'_, AppState>,
+    input: GetLabelPayloadsInput,
+) -> Result<Vec<LabelPayloadItem>, String> {
+    let session = require_session(&state).await?;
+    state
+        .services
+        .get_label_payloads(&session, &input)
+        .await
+        .map_err(crate::map_core_err)
 }

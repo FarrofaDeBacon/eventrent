@@ -2758,6 +2758,212 @@ impl CoreServices {
             .list_label_print_logs(&session.tenant_id, limit)
             .await
     }
+
+    /// Monta os payloads públicos canônicos para impressão de etiquetas de unidades,
+    /// lotes completos e/ou contêineres (cases), sem expor nenhum dado financeiro.
+    pub async fn get_label_payloads(
+        &self,
+        session: &SessionInfo,
+        input: &GetLabelPayloadsInput,
+    ) -> Result<Vec<LabelPayloadItem>> {
+        self.check_session_and_permission(session, PERM_INVENTORY_READ)?;
+
+        // 1. Resolve identidade pública da locadora (nome + logo)
+        let branding = self
+            .stores
+            .branding
+            .get_by_tenant_id(&session.tenant_id)
+            .await?;
+        let (company_name, company_logo_url) = match branding {
+            Some(b) => (b.company_name, b.logo_url),
+            None => {
+                let tenant_name = self
+                    .stores
+                    .tenants
+                    .find_by_id(&session.tenant_id)
+                    .await?
+                    .map(|t| t.name)
+                    .unwrap_or_else(|| "EventRent".to_string());
+                (tenant_name, None)
+            }
+        };
+
+        let mut units: Vec<EquipmentUnit> = Vec::new();
+        let mut seen_unit_ids = std::collections::HashSet::<String>::new();
+
+        // 2. Unidades de um lote (se informado)
+        if let Some(ref raw_batch_id) = input.batch_id {
+            let batch_id = raw_batch_id.trim();
+            if !batch_id.is_empty() {
+                let _batch = self
+                    .stores
+                    .inventory
+                    .find_unit_batch_by_id(&session.tenant_id, batch_id)
+                    .await?
+                    .ok_or_else(|| {
+                        CoreError::NotFound(format!(
+                            "Lote de tombamento '{batch_id}' não encontrado."
+                        ))
+                    })?;
+
+                let batch_units = self
+                    .stores
+                    .inventory
+                    .list_units(
+                        &session.tenant_id,
+                        &EquipmentUnitFilter {
+                            batch_id: Some(batch_id.to_string()),
+                            limit: Some(MAX_PRINT_LOG_UNIT_IDS),
+                            ..Default::default()
+                        },
+                    )
+                    .await?;
+                for u in batch_units {
+                    if seen_unit_ids.insert(u.id.clone()) {
+                        units.push(u);
+                    }
+                }
+            }
+        }
+
+        // 3. Unidades específicas por ID
+        if let Some(ref unit_ids) = input.unit_ids {
+            if unit_ids.len() > MAX_PRINT_LOG_UNIT_IDS {
+                return Err(CoreError::Validation(format!(
+                    "Máximo de {MAX_PRINT_LOG_UNIT_IDS} unidades por solicitação de etiquetas."
+                )));
+            }
+            for raw_uid in unit_ids {
+                let uid = raw_uid.trim();
+                if uid.is_empty() {
+                    continue;
+                }
+                if !seen_unit_ids.insert(uid.to_string()) {
+                    continue;
+                }
+                let unit = self
+                    .stores
+                    .inventory
+                    .find_unit_by_id(&session.tenant_id, uid)
+                    .await?
+                    .ok_or_else(|| {
+                        CoreError::NotFound(format!("Unidade física '{uid}' não encontrada."))
+                    })?;
+                units.push(unit);
+            }
+        }
+
+        // 4. Contêineres / Flight Cases por ID
+        let mut containers: Vec<EquipmentContainer> = Vec::new();
+        let mut seen_container_ids = std::collections::HashSet::<String>::new();
+        if let Some(ref container_ids) = input.container_ids {
+            if container_ids.len() > MAX_PRINT_LOG_UNIT_IDS {
+                return Err(CoreError::Validation(format!(
+                    "Máximo de {MAX_PRINT_LOG_UNIT_IDS} contêineres por solicitação de etiquetas."
+                )));
+            }
+            for raw_cid in container_ids {
+                let cid = raw_cid.trim();
+                if cid.is_empty() {
+                    continue;
+                }
+                if !seen_container_ids.insert(cid.to_string()) {
+                    continue;
+                }
+                let container = self
+                    .stores
+                    .inventory
+                    .find_container_by_id(&session.tenant_id, cid)
+                    .await?
+                    .ok_or_else(|| {
+                        CoreError::NotFound(format!("Contêiner '{cid}' não encontrado."))
+                    })?;
+                containers.push(container);
+            }
+        }
+
+        // 5. Cache de nomes de modelo e categoria para evitar consultas repetidas em lotes
+        let mut model_cache: std::collections::HashMap<String, (String, Option<String>)> =
+            std::collections::HashMap::new();
+        let mut category_cache: std::collections::HashMap<String, String> =
+            std::collections::HashMap::new();
+
+        let mut payloads = Vec::with_capacity(units.len() + containers.len());
+
+        for u in units {
+            let (model_name, category_name) =
+                if let Some(cached) = model_cache.get(&u.equipment_model_id) {
+                    cached.clone()
+                } else {
+                    let entry = match self
+                        .stores
+                        .catalog
+                        .find_model_by_id(&session.tenant_id, &u.equipment_model_id)
+                        .await?
+                    {
+                        Some(m) => {
+                            let cat_name = if let Some(cn) = category_cache.get(&m.category_id) {
+                                Some(cn.clone())
+                            } else {
+                                match self
+                                    .stores
+                                    .catalog
+                                    .find_category_by_id(&session.tenant_id, &m.category_id)
+                                    .await?
+                                {
+                                    Some(cat) => {
+                                        category_cache.insert(cat.id.clone(), cat.name.clone());
+                                        Some(cat.name)
+                                    }
+                                    None => None,
+                                }
+                            };
+                            (m.name, cat_name)
+                        }
+                        None => ("Modelo não identificado".to_string(), None),
+                    };
+                    model_cache.insert(u.equipment_model_id.clone(), entry.clone());
+                    entry
+                };
+
+            let qr_text = build_canonical_qr_payload(&u.patrimony_tag);
+            payloads.push(LabelPayloadItem {
+                kind: LabelEntityKind::Unit,
+                entity_id: u.id,
+                patrimony_tag: u.patrimony_tag,
+                model_name,
+                category_name,
+                serial_number: u.serial_number,
+                company_name: company_name.clone(),
+                company_logo_url: company_logo_url.clone(),
+                qr_text,
+            });
+        }
+
+        for c in containers {
+            let cat_label = match c.container_type {
+                ContainerType::FlightCase => "Flight Case",
+                ContainerType::Rack => "Rack",
+                ContainerType::Bag => "Bag",
+                ContainerType::Pallet => "Pallet",
+                ContainerType::Custom => "Contêiner",
+            };
+            let qr_text = build_canonical_qr_payload(&c.code);
+            payloads.push(LabelPayloadItem {
+                kind: LabelEntityKind::Container,
+                entity_id: c.id,
+                patrimony_tag: c.code,
+                model_name: c.name,
+                category_name: Some(cat_label.to_string()),
+                serial_number: None,
+                company_name: company_name.clone(),
+                company_logo_url: company_logo_url.clone(),
+                qr_text,
+            });
+        }
+
+        Ok(payloads)
+    }
 }
 
 /// Garante de forma idempotente a existência do depósito padrão ("Depósito principal", code = "PRINCIPAL")

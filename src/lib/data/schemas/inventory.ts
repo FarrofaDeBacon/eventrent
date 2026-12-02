@@ -194,6 +194,8 @@ export const EquipmentUnitFilterSchema = z.object({
   warehouse_id: z.string().optional(),
   status: UnitStatusSchema.optional(),
   active_only: z.boolean().optional(),
+  batch_id: z.string().optional(),
+  container_id: z.string().optional(),
   search: z.string().optional(),
   cursor: z.string().optional(),
   limit: z.number().int().positive().optional(),
@@ -569,3 +571,26 @@ export const RecordLabelPrintLogInputSchema = z.object({
 export type RecordLabelPrintLogInput = z.infer<
   typeof RecordLabelPrintLogInputSchema
 >;
+
+export const LabelEntityKindSchema = z.enum(["unit", "container"]);
+export type LabelEntityKind = z.infer<typeof LabelEntityKindSchema>;
+
+export const GetLabelPayloadsInputSchema = z.object({
+  unit_ids: z.array(z.string()).max(500).nullable().optional(),
+  batch_id: z.string().nullable().optional(),
+  container_ids: z.array(z.string()).max(500).nullable().optional(),
+});
+export type GetLabelPayloadsInput = z.infer<typeof GetLabelPayloadsInputSchema>;
+
+export const LabelPayloadItemSchema = z.object({
+  kind: LabelEntityKindSchema,
+  entity_id: z.string(),
+  patrimony_tag: z.string(),
+  model_name: z.string(),
+  category_name: z.string().nullable().optional(),
+  serial_number: z.string().nullable().optional(),
+  company_name: z.string(),
+  company_logo_url: z.string().nullable().optional(),
+  qr_text: z.string(),
+});
+export type LabelPayloadItem = z.infer<typeof LabelPayloadItemSchema>;

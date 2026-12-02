@@ -946,6 +946,40 @@ pub struct RecordLabelPrintLogInput {
 }
 
 // ============================================================================
+// Payloads Canônicos de Impressão de Etiquetas (get_label_payloads)
+// ============================================================================
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LabelEntityKind {
+    Unit,
+    Container,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct GetLabelPayloadsInput {
+    #[serde(default)]
+    pub unit_ids: Option<Vec<String>>,
+    #[serde(default)]
+    pub batch_id: Option<String>,
+    #[serde(default)]
+    pub container_ids: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LabelPayloadItem {
+    pub kind: LabelEntityKind,
+    pub entity_id: String,
+    pub patrimony_tag: String,
+    pub model_name: String,
+    pub category_name: Option<String>,
+    pub serial_number: Option<String>,
+    pub company_name: String,
+    pub company_logo_url: Option<String>,
+    pub qr_text: String,
+}
+
+// ============================================================================
 // 7. Geração de QR Code Vetorial Puro (SVG - Nível M 15% ECC / ADR-0020)
 // ============================================================================
 

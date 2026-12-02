@@ -1784,6 +1784,22 @@ describe("R3 / Tarefa 0.3 — Contratos Reais Rust ↔ TypeScript e Cobertura do
         payload: "ER1:EQ000001",
       });
     });
+
+    it("get_label_payloads: retorna payloads canônicos públicos para impressão", async () => {
+      coveredCommands.add("get_label_payloads");
+      const fix = getFixture("get_label_payloads");
+      mockedInvoke.mockResolvedValueOnce(fix.sample_output);
+      const res = await repo.getLabelPayloads({
+        unit_ids: ["018f0000-0000-7000-8000-000000000090"],
+      });
+      expect(
+        commandReturnSchemas["get_label_payloads"].safeParse(res).success,
+      ).toBe(true);
+      expect(res[0].qr_text).toBe("ER1:PLI-0001");
+      expect(mockedInvoke).toHaveBeenCalledWith("get_label_payloads", {
+        input: { unit_ids: ["018f0000-0000-7000-8000-000000000090"] },
+      });
+    });
   });
 
   describe("11. R3.4 — Prova de Fluxo de Recuperação com RecoveryKeyModal", () => {
@@ -1821,13 +1837,13 @@ describe("R3 / Tarefa 0.3 — Contratos Reais Rust ↔ TypeScript e Cobertura do
     });
   });
 
-  describe("12. Tarefa 0.3 — Garantia Estrutural: Cobertura Integral dos 106 Comandos IPC", () => {
-    it("FALHA se qualquer comando do registro COMMAND_REGISTRY (106 fixtures) não possuir teste de contrato de repositório", () => {
+  describe("12. Tarefa 0.3 — Garantia Estrutural: Cobertura Integral dos 107 Comandos IPC", () => {
+    it("FALHA se qualquer comando do registro COMMAND_REGISTRY (107 fixtures) não possuir teste de contrato de repositório", () => {
       const allFixtureCommands = Object.keys(fixtureModules)
         .map((p) => p.replace("./fixtures/contracts/", "").replace(".json", ""))
         .sort();
 
-      expect(allFixtureCommands.length).toBe(106);
+      expect(allFixtureCommands.length).toBe(107);
 
       const missingCommands: string[] = [];
       for (const cmd of allFixtureCommands) {
@@ -1841,7 +1857,7 @@ describe("R3 / Tarefa 0.3 — Contratos Reais Rust ↔ TypeScript e Cobertura do
         `Os seguintes comandos estão em COMMAND_REGISTRY / fixtures mas NÃO possuem teste de contrato em repositório: ${missingCommands.join(", ")}`,
       ).toEqual([]);
 
-      expect(coveredCommands.size).toBe(106);
+      expect(coveredCommands.size).toBe(107);
     });
   });
 });
