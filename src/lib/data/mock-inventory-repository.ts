@@ -604,7 +604,6 @@ export class MockInventoryRepository implements InventoryRepository {
       capacity: 10,
       current_warehouse_id: "wh_mock_01",
       notes: "Mock container",
-      active: true,
       created_at: "2026-11-20T10:00:00Z",
       updated_at: "2026-11-20T10:00:00Z",
       deleted_at: null,
@@ -629,7 +628,6 @@ export class MockInventoryRepository implements InventoryRepository {
       capacity: input.capacity ?? 1,
       current_warehouse_id: input.current_warehouse_id,
       notes: input.notes ?? null,
-      active: true,
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
       deleted_at: null,
@@ -665,7 +663,9 @@ export class MockInventoryRepository implements InventoryRepository {
   async listContainers(
     warehouseId?: string,
   ): Promise<EquipmentContainerWithCount[]> {
-    let list = this.containers.filter((c) => c.active && !c.deleted_at);
+    let list = this.containers.filter(
+      (c) => c.status === "active" && !c.deleted_at,
+    );
     if (warehouseId) {
       list = list.filter((c) => c.current_warehouse_id === warehouseId);
     }

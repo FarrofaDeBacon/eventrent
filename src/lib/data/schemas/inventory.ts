@@ -367,7 +367,6 @@ export const EquipmentContainerSchema = z.object({
   capacity: z.number().int().nonnegative(),
   current_warehouse_id: z.string(),
   notes: z.string().nullable().optional(),
-  active: z.boolean(),
   created_at: z.string(),
   updated_at: z.string(),
   deleted_at: z.string().nullable().optional(),

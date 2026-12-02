@@ -1659,7 +1659,7 @@ impl CoreServices {
                             .ok_or_else(|| {
                                 CoreError::NotFound(format!("Contêiner '{cid}' não encontrado."))
                             })?;
-                        if cont.status != ContainerStatus::Active || !cont.active {
+                        if cont.status != ContainerStatus::Active {
                             return Err(CoreError::Validation(
                                 "Não é possível vincular unidades a um contêiner baixado ou inativo."
                                     .to_string(),
@@ -2006,7 +2006,6 @@ impl CoreServices {
                     capacity: inp.capacity.unwrap_or(1).max(1),
                     current_warehouse_id: inp.current_warehouse_id.clone(),
                     notes: inp.notes.clone(),
-                    active: true,
                     created_at: now.clone(),
                     updated_at: now.clone(),
                     deleted_at: None,
@@ -2092,7 +2091,6 @@ impl CoreServices {
             capacity: input.capacity.unwrap_or(existing.capacity).max(1),
             current_warehouse_id: input.current_warehouse_id.clone(),
             notes: input.notes.clone(),
-            active: existing.active,
             created_at: existing.created_at,
             updated_at: now,
             deleted_at: None,
@@ -2227,7 +2225,7 @@ impl CoreServices {
                             ))
                         })?;
 
-                    if container.status == ContainerStatus::Decommissioned || !container.active {
+                    if container.status == ContainerStatus::Decommissioned {
                         return Err(CoreError::Validation(
                             "Contêiner baixado não pode ser transferido.".to_string(),
                         ));
@@ -2356,7 +2354,7 @@ impl CoreServices {
                 .await?
                 .ok_or_else(|| CoreError::NotFound(format!("Contêiner '{cid}' não encontrado.")))?;
 
-            if container.status == ContainerStatus::Decommissioned || !container.active {
+            if container.status == ContainerStatus::Decommissioned {
                 return Err(CoreError::Validation(
                     "Não é possível empacotar unidades em um contêiner baixado.".to_string(),
                 ));

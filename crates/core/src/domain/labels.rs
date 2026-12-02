@@ -502,7 +502,6 @@ pub struct EquipmentContainer {
     pub capacity: i64,
     pub current_warehouse_id: String,
     pub notes: Option<String>,
-    pub active: bool,
     pub created_at: String,
     pub updated_at: String,
     pub deleted_at: Option<String>,

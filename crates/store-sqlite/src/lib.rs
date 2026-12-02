@@ -11102,4 +11102,407 @@ mod tests {
         assert_eq!(b1.quantity_on_hand, 497);
         assert_eq!(b2.quantity_on_hand, 3);
     }
+
+    #[tokio::test]
+    async fn test_migration_0012_rebuilds_and_preserves_existing_inventory_data() {
+        let db_path =
+            std::env::temp_dir().join(format!("eventrent_mig0012_preserve_{}.db", Uuid::now_v7()));
+        let db_url = format!("sqlite://{}?mode=rwc", db_path.display());
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect(&db_url)
+            .await
+            .expect("connect sqlite file");
+
+        sqlx::query("PRAGMA foreign_keys = ON;")
+            .execute(&pool)
+            .await
+            .expect("enable foreign_keys");
+
+        // 1. Aplica migrações 0001..0011 em banco real em arquivo
+        for mig in [
+            include_str!("../migrations/0001_init_tenant_and_branding.sql"),
+            include_str!("../migrations/0002_users_roles_and_audit.sql"),
+            include_str!("../migrations/0003_branding_dark_logo_and_icon.sql"),
+            include_str!("../migrations/0004_customers.sql"),
+            include_str!("../migrations/0005_customers_rev.sql"),
+            include_str!("../migrations/0006_suppliers.sql"),
+            include_str!("../migrations/0007_venues_and_settings.sql"),
+            include_str!("../migrations/0008_catalog.sql"),
+            include_str!("../migrations/0009_media.sql"),
+            include_str!("../migrations/0010_auth_epoch.sql"),
+            include_str!("../migrations/0011_inventory.sql"),
+        ] {
+            sqlx::raw_sql(mig)
+                .execute(&pool)
+                .await
+                .expect("apply 0001..0011");
+        }
+
+        let now = "2026-11-28T12:00:00Z";
+        let tenant_id = "t_mig12";
+        sqlx::query("INSERT INTO tenant (id, tenant_id, name, slug, created_at, updated_at) VALUES (?, ?, 'Locadora Mig12', 'locadora-mig12', ?, ?)")
+            .bind(tenant_id).bind(tenant_id).bind(now).bind(now)
+            .execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO role (id, tenant_id, name, slug, is_system, created_at, updated_at) VALUES ('role_m12', ?, 'Proprietário', 'owner', 1, ?, ?)")
+            .bind(tenant_id).bind(now).bind(now)
+            .execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO app_user (id, tenant_id, name, email, password_hash, role_id, active, created_at, updated_at) VALUES ('usr_m12', ?, 'Admin', 'admin@mig12.local', 'hash', 'role_m12', 1, ?, ?)")
+            .bind(tenant_id).bind(now).bind(now)
+            .execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO customer (id, tenant_id, person_type, name, document_type, active, is_customer, is_supplier, search_text, name_sort, created_at, updated_at) VALUES ('sup_m12', ?, 'legal', 'Fornecedor Luz LTDA', 'none', 1, 0, 1, 'fornecedor luz ltda', 'fornecedor luz ltda', ?, ?)")
+            .bind(tenant_id).bind(now).bind(now)
+            .execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO warehouse (id, tenant_id, name, code, is_default, active, created_at, updated_at, created_by) VALUES ('wh_m12', ?, 'Galpão Central', 'CENTRAL', 1, 1, ?, ?, 'usr_m12')")
+            .bind(tenant_id).bind(now).bind(now)
+            .execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO equipment_category (id, tenant_id, name, name_normalized, created_at, updated_at) VALUES ('cat_m12', ?, 'Iluminação', 'iluminacao', ?, ?)")
+            .bind(tenant_id).bind(now).bind(now)
+            .execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO equipment_model (id, tenant_id, category_id, name, name_sort, search_text, control_mode, created_at, updated_at) VALUES ('mod_m12', ?, 'cat_m12', 'Par LED 18x12W', 'par led 18x12w', 'par led 18x12w', 'serialized', ?, ?)")
+            .bind(tenant_id).bind(now).bind(now)
+            .execute(&pool).await.unwrap();
+
+        // 2. Insere 5 unidades em todos os 5 estados + 1 unidade excluída logicamente
+        #[allow(clippy::type_complexity)]
+        let unit_seeds: &[(
+            &str,
+            &str,
+            Option<&str>,
+            &str,
+            &str,
+            Option<&str>,
+            Option<i64>,
+            Option<&str>,
+            i64,
+            Option<&str>,
+        )] = &[
+            (
+                "u_m12_1",
+                "EQ000001",
+                Some("SN-01"),
+                "available",
+                "new",
+                Some("NF-01"),
+                Some(50000),
+                Some("sup_m12"),
+                1,
+                None,
+            ),
+            (
+                "u_m12_2",
+                "EQ000002",
+                Some("SN-02"),
+                "maintenance",
+                "fair",
+                Some("NF-01"),
+                Some(50000),
+                Some("sup_m12"),
+                1,
+                None,
+            ),
+            (
+                "u_m12_3",
+                "EQ000003",
+                Some("SN-03"),
+                "damaged",
+                "damaged",
+                Some("NF-02"),
+                Some(48000),
+                None,
+                1,
+                None,
+            ),
+            (
+                "u_m12_4", "EQ000004", None, "lost", "good", None, None, None, 1, None,
+            ),
+            (
+                "u_m12_5",
+                "EQ000005",
+                Some("SN-05"),
+                "decommissioned",
+                "poor",
+                Some("NF-03"),
+                Some(45000),
+                None,
+                0,
+                None,
+            ),
+            (
+                "u_m12_del",
+                "EQ000006",
+                None,
+                "available",
+                "good",
+                None,
+                None,
+                None,
+                0,
+                Some("2026-11-28T13:00:00Z"),
+            ),
+        ];
+        for (uid, tag, sn, status, cond, inv, cost, sup, active, del_at) in unit_seeds {
+            sqlx::query(
+                "INSERT INTO equipment_unit (
+                    id, tenant_id, equipment_model_id, warehouse_id, patrimony_tag, serial_number,
+                    status, physical_condition, notes, acquisition_date, warranty_expires_at,
+                    acquisition_cost_cents, supplier_id, invoice_number, origin, return_by,
+                    usage_hours, location_note, active, created_at, updated_at, deleted_at, created_by
+                ) VALUES (?, ?, 'mod_m12', 'wh_m12', ?, ?, ?, ?, 'obs', '2026-01-10', '2027-01-10', ?, ?, ?, 'own', NULL, 12, 'Prateleira A', ?, ?, ?, ?, 'usr_m12')",
+            )
+            .bind(uid).bind(tenant_id).bind(tag).bind(sn).bind(status).bind(cond)
+            .bind(cost).bind(sup).bind(inv).bind(active).bind(now).bind(now).bind(del_at)
+            .execute(&pool).await.unwrap();
+        }
+
+        // 3. Insere movimentos de vários tipos e saldo em stock_balance
+        #[allow(clippy::type_complexity)]
+        let mov_seeds: &[(
+            &str,
+            &str,
+            Option<&str>,
+            Option<&str>,
+            &str,
+            Option<&str>,
+            Option<&str>,
+            &str,
+        )] = &[
+            (
+                "mv_1",
+                "u_m12_1",
+                None,
+                Some("wh_m12"),
+                "purchase_in",
+                None,
+                Some("available"),
+                "Compra inicial",
+            ),
+            (
+                "mv_2",
+                "u_m12_2",
+                Some("wh_m12"),
+                Some("wh_m12"),
+                "status_change",
+                Some("available"),
+                Some("maintenance"),
+                "Manutenção preventiva",
+            ),
+            (
+                "mv_3",
+                "u_m12_4",
+                Some("wh_m12"),
+                None,
+                "loss_out",
+                Some("available"),
+                Some("lost"),
+                "Extravio em evento",
+            ),
+            (
+                "mv_4",
+                "u_m12_3",
+                None,
+                Some("wh_m12"),
+                "recovery_in",
+                Some("lost"),
+                Some("available"),
+                "Recuperada",
+            ),
+            (
+                "mv_5",
+                "u_m12_5",
+                Some("wh_m12"),
+                None,
+                "decommission_out",
+                Some("damaged"),
+                Some("decommissioned"),
+                "Baixa definitiva",
+            ),
+        ];
+        for (mid, uid, from_w, to_w, mtype, prev_s, new_s, reason) in mov_seeds {
+            sqlx::query(
+                "INSERT INTO stock_movement (
+                    id, tenant_id, equipment_model_id, equipment_unit_id, from_warehouse_id, to_warehouse_id,
+                    movement_type, quantity, previous_unit_status, new_unit_status, reason, reference_id,
+                    performed_by_user_id, created_at
+                ) VALUES (?, ?, 'mod_m12', ?, ?, ?, ?, 1, ?, ?, ?, NULL, 'usr_m12', ?)",
+            )
+            .bind(mid).bind(tenant_id).bind(uid).bind(from_w).bind(to_w).bind(mtype)
+            .bind(prev_s).bind(new_s).bind(reason).bind(now)
+            .execute(&pool).await.unwrap();
+        }
+
+        sqlx::query(
+            "INSERT INTO stock_balance (id, tenant_id, warehouse_id, equipment_model_id, quantity_on_hand, quantity_maintenance, min_quantity, updated_at)
+             VALUES ('sb_m12', ?, 'wh_m12', 'mod_m12', 3, 1, 2, ?)",
+        )
+        .bind(tenant_id).bind(now)
+        .execute(&pool).await.unwrap();
+
+        // 4. Captura snapshots completos de dados e sqlite_master (triggers + índices) ANTES da 0012
+        let fetch_units_snapshot = |pool: &DbPool| {
+            let pool = pool.clone();
+            async move {
+                let rows = sqlx::query(
+                    "SELECT id, tenant_id, equipment_model_id, warehouse_id, patrimony_tag, serial_number,
+                            status, physical_condition, notes, acquisition_date, warranty_expires_at,
+                            acquisition_cost_cents, supplier_id, invoice_number, origin, return_by,
+                            usage_hours, location_note, active, created_at, updated_at, deleted_at, created_by
+                     FROM equipment_unit ORDER BY id ASC",
+                )
+                .fetch_all(&pool).await.unwrap();
+                rows.into_iter()
+                    .map(|r| {
+                        (
+                            r.get::<String, _>("id"),
+                            r.get::<String, _>("tenant_id"),
+                            r.get::<String, _>("patrimony_tag"),
+                            r.get::<Option<String>, _>("serial_number"),
+                            r.get::<String, _>("status"),
+                            r.get::<String, _>("physical_condition"),
+                            r.get::<Option<i64>, _>("acquisition_cost_cents"),
+                            r.get::<Option<String>, _>("supplier_id"),
+                            r.get::<Option<String>, _>("invoice_number"),
+                            r.get::<i64, _>("usage_hours"),
+                            r.get::<i64, _>("active"),
+                            r.get::<Option<String>, _>("deleted_at"),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            }
+        };
+
+        let fetch_movs_snapshot = |pool: &DbPool| {
+            let pool = pool.clone();
+            async move {
+                let rows = sqlx::query(
+                    "SELECT id, tenant_id, equipment_model_id, equipment_unit_id, from_warehouse_id, to_warehouse_id,
+                            movement_type, quantity, previous_unit_status, new_unit_status, reason,
+                            performed_by_user_id, created_at
+                     FROM stock_movement ORDER BY id ASC",
+                )
+                .fetch_all(&pool).await.unwrap();
+                rows.into_iter()
+                    .map(|r| {
+                        (
+                            r.get::<String, _>("id"),
+                            r.get::<Option<String>, _>("equipment_unit_id"),
+                            r.get::<String, _>("movement_type"),
+                            r.get::<i64, _>("quantity"),
+                            r.get::<Option<String>, _>("previous_unit_status"),
+                            r.get::<Option<String>, _>("new_unit_status"),
+                            r.get::<String, _>("reason"),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            }
+        };
+
+        let units_before = fetch_units_snapshot(&pool).await;
+        let movs_before = fetch_movs_snapshot(&pool).await;
+        let bal_before: (String, i64, i64, i64) = sqlx::query_as(
+            "SELECT id, quantity_on_hand, quantity_maintenance, min_quantity FROM stock_balance WHERE id = 'sb_m12'",
+        )
+        .fetch_one(&pool).await.unwrap();
+
+        let schema_before: std::collections::BTreeSet<(String, String)> = sqlx::query_as::<_, (String, String)>(
+            "SELECT type, name FROM sqlite_master WHERE type IN ('index', 'trigger') AND name NOT LIKE 'sqlite_autoindex_%'",
+        )
+        .fetch_all(&pool).await.unwrap().into_iter().collect();
+
+        // 5. Aplica a migração 0012 no mesmo banco com dados reais
+        sqlx::raw_sql(include_str!("../migrations/0012_labels_and_batches.sql"))
+            .execute(&pool)
+            .await
+            .expect("apply 0012 with existing data");
+
+        // 6. Verifica preservação integral de linhas, IDs e todas as colunas
+        let units_after = fetch_units_snapshot(&pool).await;
+        let movs_after = fetch_movs_snapshot(&pool).await;
+        let bal_after: (String, i64, i64, i64) = sqlx::query_as(
+            "SELECT id, quantity_on_hand, quantity_maintenance, min_quantity FROM stock_balance WHERE id = 'sb_m12'",
+        )
+        .fetch_one(&pool).await.unwrap();
+
+        assert_eq!(
+            units_before, units_after,
+            "Todas as 6 unidades e colunas devem ser preservadas na 0012"
+        );
+        assert_eq!(
+            movs_before, movs_after,
+            "Todos os 5 movimentos e colunas devem ser preservados na 0012"
+        );
+        assert_eq!(
+            bal_before, bal_after,
+            "Saldo stock_balance deve permanecer intacto após a 0012"
+        );
+
+        let non_null_new_cols: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM equipment_unit WHERE batch_id IS NOT NULL OR container_id IS NOT NULL",
+        )
+        .fetch_one(&pool).await.unwrap();
+        assert_eq!(non_null_new_cols, 0);
+
+        // 7. PRAGMA foreign_key_check vazio e PRAGMA integrity_check = ok
+        let fk_violations = sqlx::query("PRAGMA foreign_key_check;")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert!(
+            fk_violations.is_empty(),
+            "PRAGMA foreign_key_check deve retornar vazio"
+        );
+
+        let integrity: String = sqlx::query_scalar("PRAGMA integrity_check;")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(integrity, "ok", "PRAGMA integrity_check deve retornar ok");
+
+        // 8. Compara sqlite_master antes e depois: TODOS os índices e triggers pré-existentes sobreviveram
+        let schema_after: std::collections::BTreeSet<(String, String)> = sqlx::query_as::<_, (String, String)>(
+            "SELECT type, name FROM sqlite_master WHERE type IN ('index', 'trigger') AND name NOT LIKE 'sqlite_autoindex_%'",
+        )
+        .fetch_all(&pool).await.unwrap().into_iter().collect();
+
+        let missing: Vec<_> = schema_before.difference(&schema_after).collect();
+        assert!(
+            missing.is_empty(),
+            "Nenhum índice ou trigger existente antes da 0012 pode desaparecer: ausentes = {:?}",
+            missing
+        );
+
+        // 9. Triggers append-only de stock_movement continuam abortando UPDATE e DELETE
+        let upd_mov_err =
+            sqlx::query("UPDATE stock_movement SET reason = 'adulterado' WHERE id = 'mv_1'")
+                .execute(&pool)
+                .await;
+        assert!(
+            upd_mov_err.is_err(),
+            "trg_stock_movement_no_update deve continuar abortando UPDATE"
+        );
+
+        let del_mov_err = sqlx::query("DELETE FROM stock_movement WHERE id = 'mv_1'")
+            .execute(&pool)
+            .await;
+        assert!(
+            del_mov_err.is_err(),
+            "trg_stock_movement_no_delete deve continuar abortando DELETE"
+        );
+
+        // 10. ON DELETE RESTRICT em FKs compostas impede apagar fornecedor ou unidade referenciada
+        let del_sup_err = sqlx::query("DELETE FROM customer WHERE id = 'sup_m12'")
+            .execute(&pool)
+            .await;
+        assert!(del_sup_err.is_err(), "FK composta equipment_unit(tenant_id, supplier_id) ON DELETE RESTRICT deve bloquear DELETE");
+
+        let del_unit_err = sqlx::query("DELETE FROM equipment_unit WHERE id = 'u_m12_1'")
+            .execute(&pool)
+            .await;
+        assert!(del_unit_err.is_err(), "FK composta stock_movement(tenant_id, equipment_unit_id) ON DELETE RESTRICT deve bloquear DELETE");
+
+        pool.close().await;
+        let _ = std::fs::remove_file(&db_path);
+        let _ = std::fs::remove_file(db_path.with_extension("db-wal"));
+        let _ = std::fs::remove_file(db_path.with_extension("db-shm"));
+    }
 }

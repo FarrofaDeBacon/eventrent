@@ -5,7 +5,6 @@
   "sample_output": [
     {
       "container": {
-        "active": true,
         "capacity": 8,
         "code": "CASE-0001",
         "container_type": "flight_case",

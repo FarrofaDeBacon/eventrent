@@ -1097,7 +1097,6 @@ fn sample_container_json() -> serde_json::Value {
         "capacity": 8,
         "current_warehouse_id": "018f0000-0000-7000-8000-000000000080",
         "notes": "Case de alumínio reforçado com espuma interna",
-        "active": true,
         "created_at": "2026-11-20T10:00:00Z",
         "updated_at": "2026-11-20T10:00:00Z",
         "deleted_at": null,

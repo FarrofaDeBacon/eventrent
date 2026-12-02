@@ -106,7 +106,6 @@ fn parse_equipment_container_row(row: &sqlx::sqlite::SqliteRow) -> Result<Equipm
         capacity: row.get("capacity"),
         current_warehouse_id: row.get("current_warehouse_id"),
         notes: row.get("notes"),
-        active: row.get::<i64, _>("active") != 0,
         created_at: row.get("created_at"),
         updated_at: row.get("updated_at"),
         deleted_at: row.get("deleted_at"),
@@ -1157,8 +1156,8 @@ impl InventoryStore for SqliteStore {
         let query = sqlx::query(
             r#"
             INSERT INTO equipment_container (
-                id, tenant_id, code, name, container_type, status, capacity, current_warehouse_id, notes, active, created_at, updated_at, deleted_at, created_by
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                id, tenant_id, code, name, container_type, status, capacity, current_warehouse_id, notes, created_at, updated_at, deleted_at, created_by
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             "#,
         )
         .bind(&container.id)
@@ -1170,7 +1169,6 @@ impl InventoryStore for SqliteStore {
         .bind(container.capacity)
         .bind(&container.current_warehouse_id)
         .bind(&container.notes)
-        .bind(if container.active { 1i64 } else { 0i64 })
         .bind(&container.created_at)
         .bind(&container.updated_at)
         .bind(&container.deleted_at)
@@ -1183,7 +1181,7 @@ impl InventoryStore for SqliteStore {
         let query = sqlx::query(
             r#"
             UPDATE equipment_container
-            SET code = ?, name = ?, container_type = ?, status = ?, capacity = ?, current_warehouse_id = ?, notes = ?, active = ?, updated_at = ?
+            SET code = ?, name = ?, container_type = ?, status = ?, capacity = ?, current_warehouse_id = ?, notes = ?, updated_at = ?
             WHERE tenant_id = ? AND id = ? AND deleted_at IS NULL
             "#,
         )
@@ -1194,7 +1192,6 @@ impl InventoryStore for SqliteStore {
         .bind(container.capacity)
         .bind(&container.current_warehouse_id)
         .bind(&container.notes)
-        .bind(if container.active { 1i64 } else { 0i64 })
         .bind(&container.updated_at)
         .bind(&container.tenant_id)
         .bind(&container.id);
@@ -1212,7 +1209,7 @@ impl InventoryStore for SqliteStore {
     async fn delete_container(&self, tenant_id: &str, id: &str) -> Result<()> {
         let now = Utc::now().to_rfc3339();
         let query = sqlx::query(
-            "UPDATE equipment_container SET status = 'decommissioned', active = 0, deleted_at = ?, updated_at = ? WHERE tenant_id = ? AND id = ? AND deleted_at IS NULL",
+            "UPDATE equipment_container SET status = 'decommissioned', deleted_at = ?, updated_at = ? WHERE tenant_id = ? AND id = ? AND deleted_at IS NULL",
         )
         .bind(&now)
         .bind(&now)

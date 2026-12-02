@@ -44,7 +44,7 @@ Para eliminar qualquer divergência entre documentação e código:
 - `validate_safe_label_text` e `parse_and_validate_layout_fields_json` rejeitam `"<script>"`, `"url("`, `"javascript:"`, `"@import"`, tags HTML e valores fora de faixa.
 
 <!-- prettier-ignore -->
-<!-- snippet: crates/core/src/domain/labels.rs:572-648 -->
+<!-- snippet: crates/core/src/domain/labels.rs:572-648@e76e31f -->
 ```rust
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -138,7 +138,7 @@ pub fn validate_safe_label_text(field_name: &str, value: &str) -> Result<()> {
 - `delete_container` no serviço bloqueia baixa quando existem unidades no contêiner e o store não limpa silenciosamente `container_id`.
 
 <!-- prettier-ignore -->
-<!-- snippet: crates/store-sqlite/migrations/0012_labels_and_batches.sql:115-136 -->
+<!-- snippet: crates/store-sqlite/migrations/0012_labels_and_batches.sql:115-136@e76e31f -->
 ```sql
     batch_id TEXT,
     container_id TEXT,
@@ -178,7 +178,7 @@ INSERT INTO equipment_unit (
 - `label_print_log`: limite de 500 IDs validado no core e no banco + coluna opcional `reprint_of` com FK composta.
 
 <!-- prettier-ignore -->
-<!-- snippet: crates/store-sqlite/migrations/0012_labels_and_batches.sql:18-78 -->
+<!-- snippet: crates/store-sqlite/migrations/0012_labels_and_batches.sql:18-78@e76e31f -->
 ```sql
 -- 2. Padrões e Códigos de Etiqueta no Catálogo (equipment_category e equipment_model)
 ALTER TABLE equipment_category ADD COLUMN label_code TEXT
@@ -244,7 +244,7 @@ CREATE TABLE equipment_container (
 ```
 
 <!-- prettier-ignore -->
-<!-- snippet: crates/core/src/domain/labels.rs:61-82 -->
+<!-- snippet: crates/core/src/domain/labels.rs:61-82@e76e31f -->
 ```rust
 pub fn split_batch_cost_cents(total_cost_cents: i64, quantity: i64) -> Result<Vec<i64>> {
     if total_cost_cents < 0 {
@@ -280,7 +280,7 @@ pub fn split_batch_cost_cents(total_cost_cents: i64, quantity: i64) -> Result<Ve
 #### Código de `reserve_patrimony_block` (`crates/store-sqlite/src/inventory.rs`)
 
 <!-- prettier-ignore -->
-<!-- snippet: crates/store-sqlite/src/inventory.rs:967-1022 -->
+<!-- snippet: crates/store-sqlite/src/inventory.rs:967-1022@e76e31f -->
 ```rust
     async fn reserve_patrimony_block(
         &self,
@@ -343,7 +343,7 @@ pub fn split_batch_cost_cents(total_cost_cents: i64, quantity: i64) -> Result<Ve
 #### Código de `create_unit_batch` — Criação de Unidades, 1 Movimento por Unidade e 1 Auditoria (`crates/core/src/services/inventory.rs`)
 
 <!-- prettier-ignore -->
-<!-- snippet: crates/core/src/services/inventory.rs:1766-1845 -->
+<!-- snippet: crates/core/src/services/inventory.rs:1766-1845@e76e31f -->
 ```rust
                     for (idx, seq) in (start_seq..=end_seq).enumerate() {
                         let tag = parsed_pattern.render(seq, &ctx)?;
@@ -479,7 +479,7 @@ test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 44 filtered out; fin
 #### Motor Code 128 (`src/lib/utils/barcode128.ts`)
 
 <!-- prettier-ignore -->
-<!-- snippet: src/lib/utils/barcode128.ts:248-346 -->
+<!-- snippet: src/lib/utils/barcode128.ts:248-346@e76e31f -->
 ```typescript
 export function encodeCode128Auto(text: string): {
   indices: number[];
@@ -587,7 +587,7 @@ export function encodeCode128Auto(text: string): {
 - Nível de correção `EcLevel::M`, payload canônico exato `"ER1:<etiqueta>"`.
 
 <!-- prettier-ignore -->
-<!-- snippet: crates/core/src/domain/labels.rs:953-1003 -->
+<!-- snippet: crates/core/src/domain/labels.rs:953-1003@e76e31f -->
 ```rust
 /// Gera string SVG pura contendo QR Code com correção de erro nível M (Medium - 15% de recuperação).
 /// Saída 100% vetorial sem dependências externas de renderização bitmap.
@@ -658,7 +658,7 @@ pub fn build_canonical_qr_payload(patrimony_tag: &str) -> String {
 #### Cálculo de Grade e `@page` (`src/lib/utils/label-print-grid.ts`)
 
 <!-- prettier-ignore -->
-<!-- snippet: src/lib/utils/label-print-grid.ts:210-268 -->
+<!-- snippet: src/lib/utils/label-print-grid.ts:210-268@e76e31f -->
 ```typescript
 export function computeLabelGridPositions(
   preset: LabelPrintPreset,
@@ -724,7 +724,7 @@ export function buildLabelPrintPageCss(
 #### Confirmação Explícita Antes de Gravar `label_print_log` (`src/routes/inventory/labels/+page.svelte`)
 
 <!-- prettier-ignore -->
-<!-- snippet: src/routes/inventory/labels/+page.svelte:227-281 -->
+<!-- snippet: src/routes/inventory/labels/+page.svelte:227-281@e76e31f -->
 ```svelte
 
   function handlePrint() {
