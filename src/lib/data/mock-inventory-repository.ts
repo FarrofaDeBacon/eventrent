@@ -33,6 +33,10 @@ import type {
   RecordLabelPrintLogInput,
   GetLabelPayloadsInput,
   LabelPayloadItem,
+  LabelSettings,
+  UpdateLabelSettingsInput,
+  PreviewNextLabelCodeInput,
+  PreviewNextLabelCodeResult,
 } from "./schemas/inventory";
 
 export class MockInventoryRepository implements InventoryRepository {
@@ -60,6 +64,12 @@ export class MockInventoryRepository implements InventoryRepository {
   public units: EquipmentUnit[] = [];
   public balances: StockBalance[] = [];
   public movements: StockMovement[] = [];
+  public labelSettings: LabelSettings = {
+    default_pattern: "{PREFIXO}{SEQ:6}",
+    default_prefix: "EQ",
+    updated_at: null,
+  };
+  public counters = new Map<string, number>();
 
   private patrimonySeq = 1;
 
@@ -940,5 +950,114 @@ export class MockInventoryRepository implements InventoryRepository {
     }
 
     return payloads;
+  }
+
+  async getLabelSettings(): Promise<LabelSettings> {
+    return { ...this.labelSettings };
+  }
+
+  async updateLabelSettings(
+    input: UpdateLabelSettingsInput,
+  ): Promise<LabelSettings> {
+    const pattern = input.default_pattern.trim();
+    const prefix = input.default_prefix.trim().toUpperCase();
+    if (!/\{SEQ:([1-9]|1[0-2])\}/.test(pattern)) {
+      throw new Error(
+        "Padrão de etiqueta deve conter exatamente um marcador de sequência {SEQ:N} (1 a 12).",
+      );
+    }
+    if (!/^[A-Z0-9]{1,8}$/.test(prefix)) {
+      throw new Error(
+        "Prefixo padrão inválido: use 1 a 8 letras maiúsculas (A-Z) ou dígitos (0-9).",
+      );
+    }
+    if (
+      input.expected_updated_at &&
+      this.labelSettings.updated_at !== input.expected_updated_at
+    ) {
+      throw new Error(
+        "As configurações de etiquetas foram alteradas por outro usuário. Recarregue e tente novamente.",
+      );
+    }
+    this.labelSettings = {
+      default_pattern: pattern,
+      default_prefix: prefix,
+      updated_at: new Date().toISOString(),
+    };
+    return { ...this.labelSettings };
+  }
+
+  async previewNextLabelCode(
+    input: PreviewNextLabelCodeInput,
+  ): Promise<PreviewNextLabelCodeResult> {
+    const resolvedPattern = (
+      input.pattern?.trim() || this.labelSettings.default_pattern
+    ).trim();
+    const match = resolvedPattern.match(/\{SEQ:(\d+)\}/);
+    if (!match) {
+      throw new Error(
+        "Padrão de etiqueta deve conter exatamente um marcador de sequência {SEQ:N}.",
+      );
+    }
+    const seqWidth = Number(match[1]);
+    if (seqWidth < 1 || seqWidth > 12) {
+      throw new Error("Largura da sequência deve estar entre 1 e 12.");
+    }
+    const prefix = (
+      input.prefix?.trim() || this.labelSettings.default_prefix
+    ).toUpperCase();
+    const catCode = input.category_code_override?.trim().toUpperCase() || null;
+    const modCode = input.model_code_override?.trim().toUpperCase() || null;
+
+    if (
+      (resolvedPattern.includes("{CAT}") ||
+        resolvedPattern.includes("{CATEGORIA}")) &&
+      !catCode
+    ) {
+      throw new Error(
+        "O padrão de etiqueta usa {CAT}, mas não há código curto (label_code) definido na categoria.",
+      );
+    }
+    if (
+      (resolvedPattern.includes("{MODELO}") ||
+        resolvedPattern.includes("{MODEL}")) &&
+      !modCode
+    ) {
+      throw new Error(
+        "O padrão de etiqueta usa {MODELO}, mas não há código curto (label_code) definido no modelo.",
+      );
+    }
+
+    const year = String(new Date().getFullYear());
+    const replaced = resolvedPattern
+      .replaceAll("{PREFIXO}", prefix)
+      .replaceAll("{PREFIX}", prefix)
+      .replaceAll("{CAT}", catCode ?? "")
+      .replaceAll("{CATEGORIA}", catCode ?? "")
+      .replaceAll("{MODELO}", modCode ?? "")
+      .replaceAll("{MODEL}", modCode ?? "")
+      .replaceAll("{ANO}", year)
+      .replaceAll("{YYYY}", year)
+      .replaceAll("{YY}", year.slice(-2));
+
+    const key =
+      replaced
+        .replace(/\{SEQ:\d+\}/, "")
+        .replace(/^[-_./\s]+|[-_./\s]+$/g, "")
+        .toUpperCase() || "GLOBAL";
+
+    const current = this.counters.get(key) ?? 0;
+    const nextSeq = current + 1;
+    const nextCode = replaced.replace(
+      /\{SEQ:\d+\}/,
+      String(nextSeq).padStart(seqWidth, "0"),
+    );
+
+    return {
+      counter_key: key,
+      resolved_pattern: resolvedPattern,
+      next_sequence: nextSeq,
+      next_code: nextCode,
+    };
   }
 }

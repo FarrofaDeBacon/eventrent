@@ -1800,6 +1800,58 @@ describe("R3 / Tarefa 0.3 — Contratos Reais Rust ↔ TypeScript e Cobertura do
         input: { unit_ids: ["018f0000-0000-7000-8000-000000000090"] },
       });
     });
+
+    it("get_label_settings: retorna configurações globais de etiquetas", async () => {
+      coveredCommands.add("get_label_settings");
+      const fix = getFixture("get_label_settings");
+      mockedInvoke.mockResolvedValueOnce(fix.sample_output);
+      const res = await repo.getLabelSettings();
+      expect(
+        commandReturnSchemas["get_label_settings"].safeParse(res).success,
+      ).toBe(true);
+      expect(mockedInvoke).toHaveBeenCalledWith("get_label_settings");
+    });
+
+    it("update_label_settings: atualiza configurações globais de etiquetas", async () => {
+      coveredCommands.add("update_label_settings");
+      const fix = getFixture("update_label_settings");
+      mockedInvoke.mockResolvedValueOnce(fix.sample_output);
+      const res = await repo.updateLabelSettings({
+        default_pattern: "{PREFIXO}{SEQ:6}",
+        default_prefix: "EQ",
+        expected_updated_at: null,
+      });
+      expect(
+        commandReturnSchemas["update_label_settings"].safeParse(res).success,
+      ).toBe(true);
+      expect(mockedInvoke).toHaveBeenCalledWith("update_label_settings", {
+        input: {
+          default_pattern: "{PREFIXO}{SEQ:6}",
+          default_prefix: "EQ",
+          expected_updated_at: null,
+        },
+      });
+    });
+
+    it("preview_next_label_code: pré-visualiza próximo código sem reservar contador", async () => {
+      coveredCommands.add("preview_next_label_code");
+      const fix = getFixture("preview_next_label_code");
+      mockedInvoke.mockResolvedValueOnce(fix.sample_output);
+      const res = await repo.previewNextLabelCode({
+        pattern: "{CAT}-{SEQ:4}",
+        category_code_override: "ILUM",
+      });
+      expect(
+        commandReturnSchemas["preview_next_label_code"].safeParse(res).success,
+      ).toBe(true);
+      expect(res.next_code).toBe("ILUM-0001");
+      expect(mockedInvoke).toHaveBeenCalledWith("preview_next_label_code", {
+        input: {
+          pattern: "{CAT}-{SEQ:4}",
+          category_code_override: "ILUM",
+        },
+      });
+    });
   });
 
   describe("11. R3.4 — Prova de Fluxo de Recuperação com RecoveryKeyModal", () => {
@@ -1837,13 +1889,13 @@ describe("R3 / Tarefa 0.3 — Contratos Reais Rust ↔ TypeScript e Cobertura do
     });
   });
 
-  describe("12. Tarefa 0.3 — Garantia Estrutural: Cobertura Integral dos 107 Comandos IPC", () => {
-    it("FALHA se qualquer comando do registro COMMAND_REGISTRY (107 fixtures) não possuir teste de contrato de repositório", () => {
+  describe("12. Tarefa 0.3 — Garantia Estrutural: Cobertura Integral dos 110 Comandos IPC", () => {
+    it("FALHA se qualquer comando do registro COMMAND_REGISTRY (110 fixtures) não possuir teste de contrato de repositório", () => {
       const allFixtureCommands = Object.keys(fixtureModules)
         .map((p) => p.replace("./fixtures/contracts/", "").replace(".json", ""))
         .sort();
 
-      expect(allFixtureCommands.length).toBe(107);
+      expect(allFixtureCommands.length).toBe(110);
 
       const missingCommands: string[] = [];
       for (const cmd of allFixtureCommands) {
@@ -1857,7 +1909,7 @@ describe("R3 / Tarefa 0.3 — Contratos Reais Rust ↔ TypeScript e Cobertura do
         `Os seguintes comandos estão em COMMAND_REGISTRY / fixtures mas NÃO possuem teste de contrato em repositório: ${missingCommands.join(", ")}`,
       ).toEqual([]);
 
-      expect(coveredCommands.size).toBe(107);
+      expect(coveredCommands.size).toBe(110);
     });
   });
 });

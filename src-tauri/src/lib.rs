@@ -651,6 +651,9 @@ pub fn run() {
             commands::inventory::list_label_print_logs,
             commands::inventory::generate_qr_code_svg,
             commands::inventory::get_label_payloads,
+            commands::inventory::get_label_settings,
+            commands::inventory::update_label_settings,
+            commands::inventory::preview_next_label_code,
         ])
         .build(tauri::generate_context!());
 

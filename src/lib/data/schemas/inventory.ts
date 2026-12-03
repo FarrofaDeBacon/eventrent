@@ -594,3 +594,41 @@ export const LabelPayloadItemSchema = z.object({
   qr_text: z.string(),
 });
 export type LabelPayloadItem = z.infer<typeof LabelPayloadItemSchema>;
+
+export const LabelSettingsSchema = z.object({
+  default_pattern: z.string().min(1).max(100),
+  default_prefix: z.string().min(1).max(8),
+  updated_at: z.string().nullable().optional(),
+});
+export type LabelSettings = z.infer<typeof LabelSettingsSchema>;
+
+export const UpdateLabelSettingsInputSchema = z.object({
+  expected_updated_at: z.string().nullable().optional(),
+  default_pattern: z.string().min(1).max(100),
+  default_prefix: z.string().min(1).max(8),
+});
+export type UpdateLabelSettingsInput = z.infer<
+  typeof UpdateLabelSettingsInputSchema
+>;
+
+export const PreviewNextLabelCodeInputSchema = z.object({
+  pattern: z.string().nullable().optional(),
+  prefix: z.string().nullable().optional(),
+  category_id: z.string().nullable().optional(),
+  model_id: z.string().nullable().optional(),
+  category_code_override: z.string().nullable().optional(),
+  model_code_override: z.string().nullable().optional(),
+});
+export type PreviewNextLabelCodeInput = z.infer<
+  typeof PreviewNextLabelCodeInputSchema
+>;
+
+export const PreviewNextLabelCodeResultSchema = z.object({
+  counter_key: z.string(),
+  resolved_pattern: z.string(),
+  next_sequence: z.number().int().positive(),
+  next_code: z.string(),
+});
+export type PreviewNextLabelCodeResult = z.infer<
+  typeof PreviewNextLabelCodeResultSchema
+>;

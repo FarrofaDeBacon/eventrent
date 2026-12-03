@@ -195,7 +195,10 @@ export function canAccessRoute(
   if (pathname.startsWith("/settings/appearance")) {
     return hasPermission(session, PERMISSIONS.BRANDING_READ);
   }
-  if (pathname.startsWith("/settings/operation")) {
+  if (
+    pathname.startsWith("/settings/operation") ||
+    pathname.startsWith("/settings/labels")
+  ) {
     return hasPermission(session, PERMISSIONS.SETTINGS_READ);
   }
   if (pathname.startsWith("/venues/new")) {

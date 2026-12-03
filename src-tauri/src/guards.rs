@@ -443,6 +443,18 @@ pub const COMMAND_REGISTRY: &[CommandDefinition] = &[
         name: "get_label_payloads",
         is_public: false,
     },
+    CommandDefinition {
+        name: "get_label_settings",
+        is_public: false,
+    },
+    CommandDefinition {
+        name: "update_label_settings",
+        is_public: false,
+    },
+    CommandDefinition {
+        name: "preview_next_label_code",
+        is_public: false,
+    },
 ];
 
 /// Guarda central de autenticação para comandos protegidos do Tauri.

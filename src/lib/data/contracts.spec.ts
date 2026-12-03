@@ -39,9 +39,9 @@ describe("Contratos IPC entre Rust e TypeScript (Fixtures e Repositórios)", () 
     validRecoveryKey = setup.recovery_key;
   });
 
-  it("deve existir o diretório de fixtures e conter todas as 107 fixtures de comandos", () => {
+  it("deve existir o diretório de fixtures e conter todas as 110 fixtures de comandos", () => {
     const fixtureKeys = Object.keys(fixtureModules);
-    expect(fixtureKeys.length).toBe(107);
+    expect(fixtureKeys.length).toBe(110);
   });
 
   it("cada fixture deve conter a estrutura canônica completa e sem campos vazios", () => {
@@ -277,6 +277,9 @@ describe("Contratos IPC entre Rust e TypeScript (Fixtures e Repositórios)", () 
       "list_label_print_logs",
       "generate_qr_code_svg",
       "get_label_payloads",
+      "get_label_settings",
+      "update_label_settings",
+      "preview_next_label_code",
     ];
 
     const fixtureKeys = Object.keys(fixtureModules);

@@ -4,10 +4,219 @@ use uuid::Uuid;
 use crate::domain::catalog::ControlMode;
 use crate::domain::inventory::*;
 use crate::domain::labels::*;
-use crate::domain::permission::{PERM_INVENTORY_MANAGE, PERM_INVENTORY_READ};
+use crate::domain::permission::{
+    PERM_INVENTORY_MANAGE, PERM_INVENTORY_READ, PERM_SETTINGS_MANAGE, PERM_SETTINGS_READ,
+};
+use crate::domain::settings::TenantSetting;
 use crate::domain::user::SessionInfo;
 use crate::error::{CoreError, Result};
 use crate::services::{build_audit_entry, CoreServices};
+use crate::store::{CatalogStore, TenantSettingStore};
+
+struct ResolvedLabelScheme {
+    parsed_pattern: LabelPattern,
+    counter_key: String,
+    prefix: String,
+    category_code: Option<String>,
+    model_code: Option<String>,
+    year: i32,
+}
+
+impl ResolvedLabelScheme {
+    fn as_context(&self) -> LabelPatternContext<'_> {
+        LabelPatternContext {
+            prefix: Some(&self.prefix),
+            category_code: self.category_code.as_deref(),
+            model_code: self.model_code.as_deref(),
+            year: Some(self.year),
+        }
+    }
+}
+
+async fn load_label_settings_from_store(
+    settings_store: &dyn TenantSettingStore,
+    tenant_id: &str,
+) -> Result<LabelSettings> {
+    let rows = settings_store
+        .get_many(
+            tenant_id,
+            &[SETTING_LABEL_DEFAULT_PATTERN, SETTING_LABEL_DEFAULT_PREFIX],
+        )
+        .await?;
+
+    let mut result = LabelSettings::default();
+    let mut latest_updated: Option<String> = None;
+
+    for row in rows {
+        match row.setting_key.as_str() {
+            SETTING_LABEL_DEFAULT_PATTERN => {
+                if LabelPattern::parse(&row.setting_value).is_ok() {
+                    result.default_pattern = row.setting_value.trim().to_string();
+                }
+            }
+            SETTING_LABEL_DEFAULT_PREFIX => {
+                if let Ok(valid) = validate_label_code(&row.setting_value) {
+                    result.default_prefix = valid;
+                }
+            }
+            _ => continue,
+        }
+        if latest_updated
+            .as_deref()
+            .map(|cur| row.updated_at.as_str() > cur)
+            .unwrap_or(true)
+        {
+            latest_updated = Some(row.updated_at);
+        }
+    }
+    result.updated_at = latest_updated;
+    Ok(result)
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn resolve_label_scheme(
+    settings_store: &dyn TenantSettingStore,
+    catalog_store: &dyn CatalogStore,
+    tenant_id: &str,
+    pattern_override: Option<&str>,
+    prefix_override: Option<&str>,
+    category_id: Option<&str>,
+    model_id: Option<&str>,
+    category_code_override: Option<&str>,
+    model_code_override: Option<&str>,
+) -> Result<ResolvedLabelScheme> {
+    let label_settings = load_label_settings_from_store(settings_store, tenant_id).await?;
+
+    let model = match model_id.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(mid) => Some(
+            catalog_store
+                .find_model_by_id(tenant_id, mid)
+                .await?
+                .ok_or_else(|| {
+                    CoreError::NotFound("Modelo de equipamento não encontrado.".to_string())
+                })?,
+        ),
+        None => None,
+    };
+
+    // Percorre a categoria do modelo (ou category_id informado) subindo ancestrais
+    // para encontrar padrão e código curto herdados.
+    let mut current_cat_id: Option<String> = category_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| model.as_ref().map(|m| m.category_id.clone()));
+
+    let mut inherited_cat_pattern: Option<String> = None;
+    let mut inherited_cat_code: Option<String> = None;
+    let mut visited = std::collections::HashSet::<String>::new();
+
+    for _ in 0..10 {
+        let Some(cid) = current_cat_id.take() else {
+            break;
+        };
+        if !visited.insert(cid.clone()) {
+            break;
+        }
+        if let Some(cat) = catalog_store.find_category_by_id(tenant_id, &cid).await? {
+            if inherited_cat_pattern.is_none() {
+                if let Some(ref lp) = cat.label_pattern {
+                    let trimmed = lp.trim();
+                    if !trimmed.is_empty() {
+                        inherited_cat_pattern = Some(trimmed.to_string());
+                    }
+                }
+            }
+            if inherited_cat_code.is_none() {
+                if let Some(ref lc) = cat.label_code {
+                    let trimmed = lc.trim();
+                    if !trimmed.is_empty() {
+                        inherited_cat_code = Some(trimmed.to_string());
+                    }
+                }
+            }
+            if inherited_cat_pattern.is_some() && inherited_cat_code.is_some() {
+                break;
+            }
+            current_cat_id = cat.parent_id;
+        }
+    }
+
+    // Hierarquia completa: override do lote/prévia -> modelo -> categoria (ou ancestral) -> empresa (tenant_setting)
+    let clean_override = pattern_override.map(str::trim).filter(|s| !s.is_empty());
+    let model_pattern = model
+        .as_ref()
+        .and_then(|m| m.label_pattern.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let raw_pattern = clean_override
+        .or(model_pattern)
+        .or(inherited_cat_pattern.as_deref())
+        .unwrap_or(label_settings.default_pattern.as_str());
+
+    let parsed_pattern = LabelPattern::parse(raw_pattern)?;
+
+    let prefix = match prefix_override.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(p) => validate_label_code(&p.to_uppercase())?,
+        None => label_settings.default_prefix.clone(),
+    };
+
+    let category_code = match category_code_override
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(c) => Some(validate_label_code(&c.to_uppercase())?),
+        None => inherited_cat_code,
+    };
+
+    let model_code = match model_code_override.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(m) => Some(validate_label_code(&m.to_uppercase())?),
+        None => model
+            .as_ref()
+            .and_then(|m| m.label_code.as_deref())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string),
+    };
+
+    if parsed_pattern.uses_category_token() && category_code.is_none() {
+        return Err(CoreError::Validation(
+            "O padrão de etiqueta usa {CAT}, mas não há código curto (label_code) definido na categoria. Cadastre um código curto em Catálogo > Categorias ou altere o padrão."
+                .to_string(),
+        ));
+    }
+
+    if parsed_pattern.uses_model_token() && model_code.is_none() {
+        return Err(CoreError::Validation(
+            "O padrão de etiqueta usa {MODELO}, mas não há código curto (label_code) definido no modelo. Cadastre um código curto no modelo ou altere o padrão."
+                .to_string(),
+        ));
+    }
+
+    let year = Utc::now()
+        .format("%Y")
+        .to_string()
+        .parse::<i32>()
+        .unwrap_or(2026);
+
+    let ctx = LabelPatternContext {
+        prefix: Some(&prefix),
+        category_code: category_code.as_deref(),
+        model_code: model_code.as_deref(),
+        year: Some(year),
+    };
+    let counter_key = parsed_pattern.resolve_counter_key(&ctx);
+
+    Ok(ResolvedLabelScheme {
+        parsed_pattern,
+        counter_key,
+        prefix,
+        category_code,
+        model_code,
+        year,
+    })
+}
 
 impl CoreServices {
     // ==========================================
@@ -1448,69 +1657,30 @@ impl CoreServices {
             ));
         }
 
-        let model = self
-            .stores
-            .catalog
-            .find_model_by_id(&session.tenant_id, &input.equipment_model_id)
-            .await?
-            .ok_or_else(|| {
-                CoreError::NotFound("Modelo de equipamento não encontrado.".to_string())
-            })?;
+        let scheme = resolve_label_scheme(
+            self.stores.settings.as_ref(),
+            self.stores.catalog.as_ref(),
+            &session.tenant_id,
+            input.custom_label_pattern.as_deref(),
+            None,
+            None,
+            Some(&input.equipment_model_id),
+            None,
+            None,
+        )
+        .await?;
 
-        let category = self
-            .stores
-            .catalog
-            .find_category_by_id(&session.tenant_id, &model.category_id)
-            .await?;
-
-        let raw_pattern = input
-            .custom_label_pattern
-            .as_deref()
-            .or(model.label_pattern.as_deref())
-            .or_else(|| category.as_ref().and_then(|c| c.label_pattern.as_deref()))
-            .unwrap_or(LabelPattern::DEFAULT_PATTERN);
-
-        let parsed_pattern = LabelPattern::parse(raw_pattern)?;
-
-        let cat_fallback = category
-            .as_ref()
-            .map(|c| c.name.chars().take(3).collect::<String>().to_uppercase())
-            .unwrap_or_else(|| "GEN".to_string());
-        let cat_code = category
-            .as_ref()
-            .and_then(|c| c.label_code.as_deref())
-            .unwrap_or(&cat_fallback);
-
-        let model_code = model
-            .label_code
-            .as_deref()
-            .or(model.model_code.as_deref())
-            .or(model.sku.as_deref())
-            .unwrap_or("MOD");
-
-        let current_year = Utc::now()
-            .format("%Y")
-            .to_string()
-            .parse::<i32>()
-            .unwrap_or(2026);
-        let ctx = LabelPatternContext {
-            prefix: Some("EQ"),
-            category_code: Some(cat_code),
-            model_code: Some(model_code),
-            year: Some(current_year),
-        };
-
-        let counter_key = parsed_pattern.resolve_counter_key(&ctx);
+        let ctx = scheme.as_context();
         let current_seq = self
             .stores
             .inventory
-            .peek_patrimony_counter(&session.tenant_id, &counter_key)
+            .peek_patrimony_counter(&session.tenant_id, &scheme.counter_key)
             .await?;
 
         let mut tags = Vec::with_capacity(input.quantity as usize);
         for i in 1..=input.quantity {
             let seq = current_seq + i;
-            let tag = parsed_pattern.render(seq, &ctx)?;
+            let tag = scheme.parsed_pattern.render(seq, &ctx)?;
             tags.push(BatchPreviewItem {
                 sequence_number: seq,
                 patrimony_tag: tag,
@@ -1518,9 +1688,9 @@ impl CoreServices {
         }
 
         Ok(PreviewBatchResult {
-            counter_key,
+            counter_key: scheme.counter_key,
             current_seq,
-            resolved_pattern: parsed_pattern.raw,
+            resolved_pattern: scheme.parsed_pattern.raw,
             tags,
         })
     }
@@ -1684,49 +1854,23 @@ impl CoreServices {
                         }
                     }
 
-                    let category = stores
-                        .catalog()
-                        .find_category_by_id(&session.tenant_id, &model.category_id)
-                        .await?;
+                    let scheme = resolve_label_scheme(
+                        stores.settings(),
+                        stores.catalog(),
+                        &session.tenant_id,
+                        inp.custom_label_pattern.as_deref(),
+                        None,
+                        None,
+                        Some(&inp.equipment_model_id),
+                        None,
+                        None,
+                    )
+                    .await?;
 
-                    let raw_pattern = inp
-                        .custom_label_pattern
-                        .as_deref()
-                        .or(model.label_pattern.as_deref())
-                        .or_else(|| category.as_ref().and_then(|c| c.label_pattern.as_deref()))
-                        .unwrap_or(LabelPattern::DEFAULT_PATTERN);
-
-                    let parsed_pattern = LabelPattern::parse(raw_pattern)?;
-
-                    let cat_fallback = category
-                        .as_ref()
-                        .map(|c| c.name.chars().take(3).collect::<String>().to_uppercase())
-                        .unwrap_or_else(|| "GEN".to_string());
-                    let cat_code = category
-                        .as_ref()
-                        .and_then(|c| c.label_code.as_deref())
-                        .unwrap_or(&cat_fallback);
-
-                    let model_code = model
-                        .label_code
-                        .as_deref()
-                        .or(model.model_code.as_deref())
-                        .or(model.sku.as_deref())
-                        .unwrap_or("MOD");
-
-                    let current_year = Utc::now()
-                        .format("%Y")
-                        .to_string()
-                        .parse::<i32>()
-                        .unwrap_or(2026);
-                    let ctx = LabelPatternContext {
-                        prefix: Some("EQ"),
-                        category_code: Some(cat_code),
-                        model_code: Some(model_code),
-                        year: Some(current_year),
-                    };
-
-                    let counter_key = parsed_pattern.resolve_counter_key(&ctx);
+                    let parsed_pattern = &scheme.parsed_pattern;
+                    let ctx = scheme.as_context();
+                    let counter_key = scheme.counter_key.clone();
+                    let raw_pattern = parsed_pattern.raw.as_str();
 
                     let (start_seq, end_seq) = stores
                         .inventory()
@@ -2963,6 +3107,142 @@ impl CoreServices {
         }
 
         Ok(payloads)
+    }
+
+    // ==========================================
+    // 10. CONFIGURAÇÕES GLOBAIS DE ETIQUETAS (tenant_setting)
+    // ==========================================
+
+    /// Retorna as configurações globais de etiquetas da empresa (`labels.default_pattern`,
+    /// `labels.default_prefix`), exigindo permissão `settings:read`.
+    pub async fn get_label_settings(&self, session: &SessionInfo) -> Result<LabelSettings> {
+        self.check_session_and_permission(session, PERM_SETTINGS_READ)?;
+        load_label_settings_from_store(self.stores.settings.as_ref(), &session.tenant_id).await
+    }
+
+    /// Atualiza o padrão global e prefixo padrão de etiquetas da empresa em `tenant_setting`
+    /// com concorrência otimista (`expected_updated_at`) e registro em `audit_log`.
+    /// Exige permissão `settings:manage`.
+    pub async fn update_label_settings(
+        &self,
+        session: &SessionInfo,
+        input: &UpdateLabelSettingsInput,
+    ) -> Result<LabelSettings> {
+        self.check_session_and_permission(session, PERM_SETTINGS_MANAGE)?;
+
+        let parsed = LabelPattern::parse(&input.default_pattern)?;
+        let prefix = validate_label_code(&input.default_prefix.trim().to_uppercase())?;
+
+        let session_clone = session.clone();
+        let expected = input.expected_updated_at.clone();
+        let pattern_str = parsed.raw.clone();
+        let prefix_str = prefix.clone();
+
+        self.run_transaction(|stores| {
+            let session = session_clone.clone();
+            let expected = expected.clone();
+            let pattern_str = pattern_str.clone();
+            let prefix_str = prefix_str.clone();
+            Box::pin(async move {
+                let current =
+                    load_label_settings_from_store(stores.settings(), &session.tenant_id).await?;
+                if let Some(ref exp) = expected {
+                    if current.updated_at.as_deref() != Some(exp.as_str()) {
+                        return Err(CoreError::Conflict(
+                            "As configurações de etiquetas foram alteradas por outro usuário. Recarregue e tente novamente."
+                                .to_string(),
+                        ));
+                    }
+                } else if current.updated_at.is_some() {
+                    // Se o registro já foi salvo antes e o cliente não enviou expected_updated_at,
+                    // aceitamos apenas se None for explícito (compatibilidade), mas se enviou valor divergente, conflita acima.
+                }
+
+                let now = Utc::now().to_rfc3339();
+                for (key, val) in [
+                    (SETTING_LABEL_DEFAULT_PATTERN, pattern_str.clone()),
+                    (SETTING_LABEL_DEFAULT_PREFIX, prefix_str.clone()),
+                ] {
+                    stores
+                        .settings()
+                        .upsert(&TenantSetting {
+                            id: Uuid::now_v7().to_string(),
+                            tenant_id: session.tenant_id.clone(),
+                            setting_key: key.to_string(),
+                            setting_value: val,
+                            updated_at: now.clone(),
+                            updated_by: Some(session.user_id.clone()),
+                        })
+                        .await?;
+                }
+
+                let audit = build_audit_entry(
+                    &session.tenant_id,
+                    Some(&session.user_id),
+                    "settings:update_labels",
+                    "tenant_setting",
+                    SETTING_LABEL_DEFAULT_PATTERN,
+                    &format!(
+                        "Configurações globais de etiquetas atualizadas: padrão='{}', prefixo='{}'.",
+                        pattern_str, prefix_str
+                    ),
+                );
+                stores.audit().append(&audit).await?;
+
+                Ok(LabelSettings {
+                    default_pattern: pattern_str,
+                    default_prefix: prefix_str,
+                    updated_at: Some(now),
+                })
+            })
+        })
+        .await
+    }
+
+    /// Calcula a pré-visualização do próximo código de etiqueta SEM reservar nem avançar o contador.
+    /// Exige `inventory:read` ou `settings:read`.
+    pub async fn preview_next_label_code(
+        &self,
+        session: &SessionInfo,
+        input: &PreviewNextLabelCodeInput,
+    ) -> Result<PreviewNextLabelCodeResult> {
+        if !session.has_permission(PERM_INVENTORY_READ)
+            && !session.has_permission(PERM_SETTINGS_READ)
+        {
+            return Err(CoreError::Forbidden(
+                "Permissão insuficiente para pré-visualizar códigos de etiquetas (requer 'inventory:read' ou 'settings:read')."
+                    .to_string(),
+            ));
+        }
+
+        let scheme = resolve_label_scheme(
+            self.stores.settings.as_ref(),
+            self.stores.catalog.as_ref(),
+            &session.tenant_id,
+            input.pattern.as_deref(),
+            input.prefix.as_deref(),
+            input.category_id.as_deref(),
+            input.model_id.as_deref(),
+            input.category_code_override.as_deref(),
+            input.model_code_override.as_deref(),
+        )
+        .await?;
+
+        let ctx = scheme.as_context();
+        let current_seq = self
+            .stores
+            .inventory
+            .peek_patrimony_counter(&session.tenant_id, &scheme.counter_key)
+            .await?;
+        let next_sequence = current_seq + 1;
+        let next_code = scheme.parsed_pattern.render(next_sequence, &ctx)?;
+
+        Ok(PreviewNextLabelCodeResult {
+            counter_key: scheme.counter_key,
+            resolved_pattern: scheme.parsed_pattern.raw,
+            next_sequence,
+            next_code,
+        })
     }
 }
 

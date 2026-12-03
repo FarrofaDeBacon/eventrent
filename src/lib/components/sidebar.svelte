@@ -12,6 +12,7 @@
     Shield,
     Palette,
     SlidersHorizontal,
+    Tag,
     Archive,
     User,
     ChevronLeft,
@@ -117,6 +118,12 @@
       labelKey: "nav.operation",
       href: "/settings/operation",
       icon: SlidersHorizontal,
+      permission: PERMISSIONS.SETTINGS_READ,
+    },
+    {
+      labelKey: "nav.labels",
+      href: "/settings/labels",
+      icon: Tag,
       permission: PERMISSIONS.SETTINGS_READ,
     },
     {

@@ -32,6 +32,10 @@ import type {
   RecordLabelPrintLogInput,
   GetLabelPayloadsInput,
   LabelPayloadItem,
+  LabelSettings,
+  UpdateLabelSettingsInput,
+  PreviewNextLabelCodeInput,
+  PreviewNextLabelCodeResult,
 } from "./schemas/inventory";
 
 export interface InventoryRepository {
@@ -105,4 +109,9 @@ export interface InventoryRepository {
   listLabelPrintLogs(limit?: number): Promise<LabelPrintLog[]>;
   generateQrCodeSvg(payload: string): Promise<string>;
   getLabelPayloads(input: GetLabelPayloadsInput): Promise<LabelPayloadItem[]>;
+  getLabelSettings(): Promise<LabelSettings>;
+  updateLabelSettings(input: UpdateLabelSettingsInput): Promise<LabelSettings>;
+  previewNextLabelCode(
+    input: PreviewNextLabelCodeInput,
+  ): Promise<PreviewNextLabelCodeResult>;
 }

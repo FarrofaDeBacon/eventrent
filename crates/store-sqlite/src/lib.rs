@@ -11770,4 +11770,264 @@ mod tests {
             .await;
         assert!(matches!(cross_container, Err(CoreError::NotFound(_))));
     }
+
+    #[tokio::test]
+    async fn test_r2_2_label_settings_hierarchy_preview_concurrency_and_rbac() {
+        use eventrent_core::{
+            ControlMode, CreateCategoryInput, CreateEquipmentModelInput, PreviewNextLabelCodeInput,
+            SessionInfo, UpdateLabelSettingsInput, PERM_CATALOG_MANAGE, PERM_CATALOG_READ,
+            PERM_INVENTORY_MANAGE, PERM_INVENTORY_READ, PERM_SETTINGS_MANAGE, PERM_SETTINGS_READ,
+        };
+
+        let pool = init_memory_db().await.unwrap();
+        let store = SqliteStore::new(pool.clone()).into_bundle();
+        let tenant_id = ensure_default_tenant(store.tenants.as_ref(), store.branding.as_ref())
+            .await
+            .unwrap();
+        contract_system_roles(&store, &tenant_id).await;
+        let _wh = eventrent_core::ensure_default_inventory(&tenant_id, store.inventory.as_ref())
+            .await
+            .unwrap();
+
+        let now = Utc::now().to_rfc3339();
+        let user_id = Uuid::now_v7().to_string();
+        sqlx::query(
+            "INSERT INTO app_user (id, tenant_id, name, email, password_hash, role_id, active, created_at, updated_at)
+             VALUES (?, ?, 'Admin R22', 'admin@r22.local', 'hash', (SELECT id FROM role WHERE tenant_id = ? AND slug = 'owner'), 1, ?, ?)",
+        )
+        .bind(&user_id).bind(&tenant_id).bind(&tenant_id).bind(&now).bind(&now)
+        .execute(&pool).await.unwrap();
+
+        let admin_session = SessionInfo {
+            user_id: user_id.clone(),
+            tenant_id: tenant_id.clone(),
+            name: "Admin R22".into(),
+            email: "admin@r22.local".into(),
+            role_id: "role_owner".into(),
+            role_name: "Proprietário".into(),
+            role_slug: "owner".into(),
+            permissions: vec![
+                PERM_SETTINGS_READ.into(),
+                PERM_SETTINGS_MANAGE.into(),
+                PERM_CATALOG_READ.into(),
+                PERM_CATALOG_MANAGE.into(),
+                PERM_INVENTORY_READ.into(),
+                PERM_INVENTORY_MANAGE.into(),
+            ],
+            authenticated_at: now.clone(),
+            last_activity_at: now.clone(),
+            inactivity_timeout_minutes: 60,
+            auth_epoch: 1,
+        };
+
+        let readonly_session = SessionInfo {
+            permissions: vec![PERM_SETTINGS_READ.into(), PERM_INVENTORY_READ.into()],
+            ..admin_session.clone()
+        };
+
+        let services = CoreServices::new(store.clone());
+
+        // 1. Padrão inicial em memória antes de salvar: {PREFIXO}{SEQ:6} + EQ -> EQ000001
+        let initial = services
+            .get_label_settings(&readonly_session)
+            .await
+            .unwrap();
+        assert_eq!(initial.default_pattern, "{PREFIXO}{SEQ:6}");
+        assert_eq!(initial.default_prefix, "EQ");
+        assert!(initial.updated_at.is_none());
+
+        let prev_default = services
+            .preview_next_label_code(&readonly_session, &PreviewNextLabelCodeInput::default())
+            .await
+            .unwrap();
+        assert_eq!(prev_default.next_code, "EQ000001");
+        assert_eq!(prev_default.next_sequence, 1);
+
+        // 2. RBAC: usuário sem settings:manage não pode atualizar
+        let forbidden = services
+            .update_label_settings(
+                &readonly_session,
+                &UpdateLabelSettingsInput {
+                    expected_updated_at: None,
+                    default_pattern: "{PREFIXO}-{SEQ:4}".into(),
+                    default_prefix: "EVR".into(),
+                },
+            )
+            .await;
+        assert!(matches!(forbidden, Err(CoreError::Forbidden(_))));
+
+        // 3. Atualização válida grava em tenant_setting e registra audit_log
+        let saved = services
+            .update_label_settings(
+                &admin_session,
+                &UpdateLabelSettingsInput {
+                    expected_updated_at: None,
+                    default_pattern: "{PREFIXO}-{SEQ:4}".into(),
+                    default_prefix: "EVR".into(),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(saved.default_pattern, "{PREFIXO}-{SEQ:4}");
+        assert_eq!(saved.default_prefix, "EVR");
+        assert!(saved.updated_at.is_some());
+
+        let audit_count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM audit_log WHERE tenant_id = ? AND action = 'settings:update_labels'",
+        )
+        .bind(&tenant_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(audit_count, 1);
+
+        // 4. Concorrência otimista: expected_updated_at divergente retorna Conflict
+        let conflict = services
+            .update_label_settings(
+                &admin_session,
+                &UpdateLabelSettingsInput {
+                    expected_updated_at: Some("2020-01-01T00:00:00Z".into()),
+                    default_pattern: "{PREFIXO}{SEQ:6}".into(),
+                    default_prefix: "EQ".into(),
+                },
+            )
+            .await;
+        assert!(matches!(conflict, Err(CoreError::Conflict(_))));
+
+        // 5. Erro claro quando padrão usa {CAT} ou {MODELO} sem label_code definido
+        let missing_cat = services
+            .preview_next_label_code(
+                &admin_session,
+                &PreviewNextLabelCodeInput {
+                    pattern: Some("{CAT}-{SEQ:4}".into()),
+                    ..Default::default()
+                },
+            )
+            .await;
+        assert!(matches!(missing_cat, Err(CoreError::Validation(_))));
+
+        let missing_mod = services
+            .preview_next_label_code(
+                &admin_session,
+                &PreviewNextLabelCodeInput {
+                    pattern: Some("{MODELO}-{SEQ:4}".into()),
+                    ..Default::default()
+                },
+            )
+            .await;
+        assert!(matches!(missing_mod, Err(CoreError::Validation(_))));
+
+        // 6. Hierarquia completa: empresa (EVR-0001) -> categoria (ILUM-0001) -> subcategoria herda ILUM-0001 -> modelo (PLI-0001)
+        let cat_root = services
+            .create_category(
+                &admin_session,
+                &CreateCategoryInput {
+                    parent_id: None,
+                    name: "Iluminação".into(),
+                    description: None,
+                    sort_order: 1,
+                    label_code: Some("ILUM".into()),
+                    label_pattern: Some("{CAT}-{SEQ:4}".into()),
+                    active: true,
+                },
+            )
+            .await
+            .unwrap();
+
+        let cat_child = services
+            .create_category(
+                &admin_session,
+                &CreateCategoryInput {
+                    parent_id: Some(cat_root.id.clone()),
+                    name: "Refletores LED".into(),
+                    description: None,
+                    sort_order: 1,
+                    label_code: None,
+                    label_pattern: None,
+                    active: true,
+                },
+            )
+            .await
+            .unwrap();
+
+        // Subcategoria sem padrão/código próprio herda do pai: ILUM-0001
+        let prev_cat = services
+            .preview_next_label_code(
+                &admin_session,
+                &PreviewNextLabelCodeInput {
+                    category_id: Some(cat_child.id.clone()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(prev_cat.next_code, "ILUM-0001");
+        assert_eq!(prev_cat.counter_key, "ILUM");
+
+        // Modelo com padrão próprio {MODELO}-{SEQ:4} e label_code PLI -> PLI-0001
+        let model = services
+            .create_equipment_model(
+                &admin_session,
+                &CreateEquipmentModelInput {
+                    category_id: cat_child.id.clone(),
+                    brand_id: None,
+                    name: "Par LED 18x12W".into(),
+                    model_code: None,
+                    sku: None,
+                    ean: None,
+                    ncm: None,
+                    description: None,
+                    control_mode: ControlMode::Serialized,
+                    weight_kg: None,
+                    length_cm: None,
+                    width_cm: None,
+                    height_cm: None,
+                    power_watts: None,
+                    voltage: None,
+                    amperage: None,
+                    requires_case: true,
+                    units_per_case: Some(10),
+                    daily_rate_cents: None,
+                    replacement_value_cents: None,
+                    cost_price_cents: None,
+                    label_code: Some("PLI".into()),
+                    label_pattern: Some("{MODELO}-{SEQ:4}".into()),
+                    active: true,
+                    attribute_values: vec![],
+                },
+            )
+            .await
+            .unwrap();
+
+        let prev_mod = services
+            .preview_next_label_code(
+                &admin_session,
+                &PreviewNextLabelCodeInput {
+                    model_id: Some(model.model.id.clone()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(prev_mod.next_code, "PLI-0001");
+        assert_eq!(prev_mod.counter_key, "PLI");
+
+        // Preview NUNCA reserva nem avança o contador
+        assert_eq!(
+            store
+                .inventory
+                .peek_patrimony_counter(&tenant_id, "PLI")
+                .await
+                .unwrap(),
+            0
+        );
+        assert_eq!(
+            store
+                .inventory
+                .peek_patrimony_counter(&tenant_id, "ILUM")
+                .await
+                .unwrap(),
+            0
+        );
+    }
 }

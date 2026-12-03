@@ -15,6 +15,7 @@
     Shield,
     Palette,
     SlidersHorizontal,
+    Tag,
     SunMoon,
     LogOut,
     ArrowRight,
@@ -213,6 +214,17 @@
       action: () => {
         open = false;
         goto("/settings/operation");
+      },
+    },
+    {
+      id: "labels-settings",
+      labelKey: "command.goToLabelsSettings",
+      categoryKey: "command.navigation",
+      icon: Tag,
+      permission: PERMISSIONS.SETTINGS_READ,
+      action: () => {
+        open = false;
+        goto("/settings/labels");
       },
     },
     {

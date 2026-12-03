@@ -27,6 +27,8 @@ export interface EquipmentCategory {
   name_normalized: string;
   description: string | null;
   sort_order: number;
+  label_code?: string | null;
+  label_pattern?: string | null;
   active: boolean;
   created_at: string;
   updated_at: string;
@@ -91,6 +93,8 @@ export interface EquipmentModel {
   daily_rate_cents: number | null;
   replacement_value_cents: number | null;
   cost_price_cents: number | null;
+  label_code?: string | null;
+  label_pattern?: string | null;
   active: boolean;
   search_text: string;
   created_at: string;
@@ -232,6 +236,8 @@ export interface CreateCategoryInput {
   name: string;
   description: string | null;
   sort_order: number;
+  label_code?: string | null;
+  label_pattern?: string | null;
   active: boolean;
 }
 
@@ -240,6 +246,8 @@ export interface UpdateCategoryInput {
   name: string;
   description: string | null;
   sort_order: number;
+  label_code?: string | null;
+  label_pattern?: string | null;
   active: boolean;
   expected_updated_at: string;
 }
@@ -297,6 +305,8 @@ export interface CreateEquipmentModelInput {
   daily_rate_cents: number | null;
   replacement_value_cents: number | null;
   cost_price_cents: number | null;
+  label_code?: string | null;
+  label_pattern?: string | null;
   active: boolean;
   attribute_values: AttributeValueInput[];
 }

@@ -5,11 +5,12 @@ use eventrent_core::{
     CreateLabelTemplateInput, CreateUnitBatchInput, CreateWarehouseInput,
     DecommissionEquipmentUnitInput, EquipmentContainer, EquipmentContainerWithCount, EquipmentUnit,
     EquipmentUnitDetails, EquipmentUnitFilter, EquipmentUnitListPage, GetLabelPayloadsInput,
-    LabelPayloadItem, LabelPrintLog, LabelTemplate, PreviewBatchResult, PreviewBatchUnitsInput,
+    LabelPayloadItem, LabelPrintLog, LabelSettings, LabelTemplate, PreviewBatchResult,
+    PreviewBatchUnitsInput, PreviewNextLabelCodeInput, PreviewNextLabelCodeResult,
     RecordLabelPrintLogInput, RecordStockMovementInput, StockBalance, StockMovement,
     StockMovementFilter, TransferContainerInput, UnitBatch, UnitBatchDetails, UnitBatchFilter,
-    UpdateEquipmentContainerInput, UpdateEquipmentUnitInput, UpdateLabelTemplateInput,
-    UpdateWarehouseInput, Warehouse,
+    UpdateEquipmentContainerInput, UpdateEquipmentUnitInput, UpdateLabelSettingsInput,
+    UpdateLabelTemplateInput, UpdateWarehouseInput, Warehouse,
 };
 use tauri::State;
 
@@ -504,6 +505,42 @@ pub async fn get_label_payloads(
     state
         .services
         .get_label_payloads(&session, &input)
+        .await
+        .map_err(crate::map_core_err)
+}
+
+#[tauri::command]
+pub async fn get_label_settings(state: State<'_, AppState>) -> Result<LabelSettings, String> {
+    let session = require_session(&state).await?;
+    state
+        .services
+        .get_label_settings(&session)
+        .await
+        .map_err(crate::map_core_err)
+}
+
+#[tauri::command]
+pub async fn update_label_settings(
+    state: State<'_, AppState>,
+    input: UpdateLabelSettingsInput,
+) -> Result<LabelSettings, String> {
+    let session = require_session(&state).await?;
+    state
+        .services
+        .update_label_settings(&session, &input)
+        .await
+        .map_err(crate::map_core_err)
+}
+
+#[tauri::command]
+pub async fn preview_next_label_code(
+    state: State<'_, AppState>,
+    input: PreviewNextLabelCodeInput,
+) -> Result<PreviewNextLabelCodeResult, String> {
+    let session = require_session(&state).await?;
+    state
+        .services
+        .preview_next_label_code(&session, &input)
         .await
         .map_err(crate::map_core_err)
 }

@@ -15,6 +15,10 @@ pub const MAX_LABEL_CODE_LEN: usize = 8;
 pub const MAX_BATCH_QUANTITY: i64 = 500;
 pub const MAX_PRINT_LOG_UNIT_IDS: usize = 500;
 pub const DEFAULT_CONTAINER_COUNTER_KEY: &str = "CASE";
+pub const SETTING_LABEL_DEFAULT_PATTERN: &str = "labels.default_pattern";
+pub const SETTING_LABEL_DEFAULT_PREFIX: &str = "labels.default_prefix";
+pub const DEFAULT_COMPANY_LABEL_PATTERN: &str = "{PREFIXO}{SEQ:6}";
+pub const DEFAULT_COMPANY_LABEL_PREFIX: &str = "EQ";
 
 /// Valida código curto de etiqueta (`label_code`): 1 a 8 caracteres ASCII maiúsculos e dígitos [A-Z0-9].
 pub fn validate_label_code(raw: &str) -> Result<String> {
@@ -330,6 +334,18 @@ impl LabelPattern {
             template_prefix,
             template_suffix,
         })
+    }
+
+    pub fn uses_category_token(&self) -> bool {
+        self.raw.contains("{CAT}") || self.raw.contains("{CATEGORIA}")
+    }
+
+    pub fn uses_model_token(&self) -> bool {
+        self.raw.contains("{MODELO}") || self.raw.contains("{MODEL}")
+    }
+
+    pub fn uses_prefix_token(&self) -> bool {
+        self.raw.contains("{PREFIXO}") || self.raw.contains("{PREFIX}")
     }
 
     fn replace_tokens(&self, template: &str, ctx: &LabelPatternContext) -> String {
@@ -977,6 +993,59 @@ pub struct LabelPayloadItem {
     pub company_name: String,
     pub company_logo_url: Option<String>,
     pub qr_text: String,
+}
+
+// ============================================================================
+// Configurações Globais de Etiquetas (tenant_setting) e Prévia do Próximo Código
+// ============================================================================
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LabelSettings {
+    pub default_pattern: String,
+    pub default_prefix: String,
+    pub updated_at: Option<String>,
+}
+
+impl Default for LabelSettings {
+    fn default() -> Self {
+        Self {
+            default_pattern: DEFAULT_COMPANY_LABEL_PATTERN.to_string(),
+            default_prefix: DEFAULT_COMPANY_LABEL_PREFIX.to_string(),
+            updated_at: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdateLabelSettingsInput {
+    #[serde(default)]
+    pub expected_updated_at: Option<String>,
+    pub default_pattern: String,
+    pub default_prefix: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PreviewNextLabelCodeInput {
+    #[serde(default)]
+    pub pattern: Option<String>,
+    #[serde(default)]
+    pub prefix: Option<String>,
+    #[serde(default)]
+    pub category_id: Option<String>,
+    #[serde(default)]
+    pub model_id: Option<String>,
+    #[serde(default)]
+    pub category_code_override: Option<String>,
+    #[serde(default)]
+    pub model_code_override: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PreviewNextLabelCodeResult {
+    pub counter_key: String,
+    pub resolved_pattern: String,
+    pub next_sequence: i64,
+    pub next_code: String,
 }
 
 // ============================================================================

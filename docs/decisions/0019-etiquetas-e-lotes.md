@@ -155,6 +155,18 @@ As medidas em milímetros usadas pelo motor de grade (`src/lib/utils/label-print
 
 ---
 
+### 6. Permissões e Configurações Globais (`Configurações > Etiquetas`)
+
+- **Armazenamento**: O padrão global (`labels.default_pattern`, padrão `{PREFIXO}{SEQ:6}`) e o prefixo padrão (`labels.default_prefix`, padrão `EQ`) são persistidos em `tenant_setting` (migração 0007) com concorrência otimista (`expected_updated_at`) e registro obrigatório em `audit_log` (`settings:update_labels`).
+- **Permissão escolhida**:
+  - Leitura das configurações globais de etiquetas (`get_label_settings`) e acesso à rota `/settings/labels`: **`settings:read`** (mesmo padrão de `/settings/operation`).
+  - Edição das configurações globais de etiquetas (`update_label_settings`): **`settings:manage`**.
+  - Pré-visualização do próximo código sem reservar contador (`preview_next_label_code`): **`inventory:read`** ou **`settings:read`**.
+  - Gestão de modelos de etiqueta (`label_template`) e payloads de impressão (`get_label_payloads`): **`inventory:manage`** (escritas) e **`inventory:read`** (leituras).
+- **Hierarquia efetiva**: `override do lote` → `equipment_model.label_pattern` → `equipment_category.label_pattern` (subindo ancestrais até a raiz) → `tenant_setting` (`labels.default_pattern` + `labels.default_prefix`). Quando o padrão efetivo usa `{CAT}` ou `{MODELO}` sem `label_code` definido, o core rejeita explicitamente com `CoreError::Validation`.
+
+---
+
 ## Consequências
 
 ### Positivas

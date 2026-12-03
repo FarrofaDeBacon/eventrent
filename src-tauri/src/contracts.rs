@@ -724,6 +724,21 @@ pub fn build_fixture_for_command(cmd_name: &str) -> Option<ContractFixture> {
             json!([sample_label_payload_item_json()]),
             standard_errors_for(false, true, true),
         ),
+        "get_label_settings" => (
+            true,
+            sample_label_settings_json(),
+            standard_errors_for(false, false, false),
+        ),
+        "update_label_settings" => (
+            true,
+            sample_label_settings_json(),
+            standard_errors_for(false, false, true),
+        ),
+        "preview_next_label_code" => (
+            true,
+            sample_preview_next_label_code_json(),
+            standard_errors_for(false, true, true),
+        ),
         _ => return None,
     };
 
@@ -1175,6 +1190,23 @@ fn sample_label_payload_item_json() -> serde_json::Value {
         "company_name": "EventRent Audiovisual",
         "company_logo_url": null,
         "qr_text": "ER1:PLI-0001"
+    })
+}
+
+fn sample_label_settings_json() -> serde_json::Value {
+    json!({
+        "default_pattern": "{PREFIXO}{SEQ:6}",
+        "default_prefix": "EQ",
+        "updated_at": "2026-11-28T12:00:00Z"
+    })
+}
+
+fn sample_preview_next_label_code_json() -> serde_json::Value {
+    json!({
+        "counter_key": "ILUM",
+        "resolved_pattern": "{CAT}-{SEQ:4}",
+        "next_sequence": 1,
+        "next_code": "ILUM-0001"
     })
 }
 

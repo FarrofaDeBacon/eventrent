@@ -1,0 +1,16 @@
+{
+  "command": "update_label_settings",
+  "is_public": false,
+  "has_return_value": true,
+  "sample_output": {
+    "default_pattern": "{PREFIXO}{SEQ:6}",
+    "default_prefix": "EQ",
+    "updated_at": "2026-11-28T12:00:00Z"
+  },
+  "sample_errors": {
+    "Conflict": "Conflito de registro: Já existe um registro com os dados informados.",
+    "Forbidden": "Permissão negada: requer 'recurso:acao'",
+    "Unauthorized": "Não autenticado: Sessão ausente, inválida ou expirada.",
+    "Validation": "Erro de validação: Dados de entrada inválidos para a operação."
+  }
+}

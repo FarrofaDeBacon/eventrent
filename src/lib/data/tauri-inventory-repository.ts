@@ -34,6 +34,10 @@ import type {
   RecordLabelPrintLogInput,
   GetLabelPayloadsInput,
   LabelPayloadItem,
+  LabelSettings,
+  UpdateLabelSettingsInput,
+  PreviewNextLabelCodeInput,
+  PreviewNextLabelCodeResult,
 } from "./schemas/inventory";
 
 export class TauriInventoryRepository implements InventoryRepository {
@@ -249,5 +253,23 @@ export class TauriInventoryRepository implements InventoryRepository {
     input: GetLabelPayloadsInput,
   ): Promise<LabelPayloadItem[]> {
     return invoke<LabelPayloadItem[]>("get_label_payloads", { input });
+  }
+
+  async getLabelSettings(): Promise<LabelSettings> {
+    return invoke<LabelSettings>("get_label_settings");
+  }
+
+  async updateLabelSettings(
+    input: UpdateLabelSettingsInput,
+  ): Promise<LabelSettings> {
+    return invoke<LabelSettings>("update_label_settings", { input });
+  }
+
+  async previewNextLabelCode(
+    input: PreviewNextLabelCodeInput,
+  ): Promise<PreviewNextLabelCodeResult> {
+    return invoke<PreviewNextLabelCodeResult>("preview_next_label_code", {
+      input,
+    });
   }
 }

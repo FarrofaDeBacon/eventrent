@@ -3,6 +3,7 @@
   import { toast } from "svelte-sonner";
   import {
     getCatalogRepository,
+    getInventoryRepository,
     type AttributeValueInput,
     type Brand,
     type ControlMode,
@@ -10,6 +11,7 @@
     type EquipmentCategoryTreeItem,
     type EquipmentModelWithDetails,
     type InheritedAttributeDefinition,
+    type PreviewNextLabelCodeResult,
     type VoltageOption,
   } from "$lib/data";
   import { Button } from "$lib/ui/button";
@@ -32,6 +34,7 @@
   }: Props = $props();
 
   const repo = getCatalogRepository();
+  const invRepo = getInventoryRepository();
 
   let categories = $state<EquipmentCategoryTreeItem[]>([]);
   let brands = $state<Brand[]>([]);
@@ -61,6 +64,10 @@
   let dailyRateReais = $state("");
   let replacementReais = $state("");
   let costPriceReais = $state("");
+  let labelCode = $state("");
+  let labelPattern = $state("");
+  let modelLabelPreview = $state<PreviewNextLabelCodeResult | null>(null);
+  let modelLabelPreviewError = $state<string | null>(null);
   let active = $state(true);
 
   // Dynamic custom attribute values keyed by definition_id
@@ -134,6 +141,8 @@
       dailyRateReais = centsToReaisStr(m.daily_rate_cents);
       replacementReais = centsToReaisStr(m.replacement_value_cents);
       costPriceReais = centsToReaisStr(m.cost_price_cents);
+      labelCode = m.label_code ?? "";
+      labelPattern = m.label_pattern ?? "";
       active = m.active;
 
       const texts: Record<string, string> = {};
@@ -189,6 +198,41 @@
       .catch(() => {
         effectiveAttributes = [];
       });
+  });
+
+  $effect(() => {
+    const cid = categoryId;
+    const code = labelCode.trim().toUpperCase();
+    const pattern = labelPattern.trim();
+    if (!cid) {
+      modelLabelPreview = null;
+      modelLabelPreviewError = null;
+      return;
+    }
+    let cancelled = false;
+    invRepo
+      .previewNextLabelCode({
+        category_id: cid,
+        model_id: initial?.model.id ?? null,
+        pattern: pattern || null,
+        model_code_override: code || null,
+      })
+      .then((res) => {
+        if (!cancelled) {
+          modelLabelPreview = res;
+          modelLabelPreviewError = null;
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          modelLabelPreview = null;
+          modelLabelPreviewError =
+            err instanceof Error ? err.message : String(err);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
   });
 
   async function handleCreateInlineBrand() {
@@ -285,6 +329,8 @@
       daily_rate_cents: reaisStrToCents(dailyRateReais),
       replacement_value_cents: reaisStrToCents(replacementReais),
       cost_price_cents: reaisStrToCents(costPriceReais),
+      label_code: labelCode.trim().toUpperCase() || null,
+      label_pattern: labelPattern.trim() || null,
       active,
       attribute_values,
     });
@@ -779,6 +825,68 @@
         />
       </div>
     </div>
+  </div>
+
+  <div class="rounded-xl border border-border bg-card p-6 shadow-xs space-y-4">
+    <div>
+      <h2 class="text-base font-semibold text-foreground">
+        Etiqueta &amp; Patrimônio do Modelo
+      </h2>
+      <p class="text-xs text-muted-foreground">
+        Defina um código curto (1 a 8 caracteres A-Z/0-9) para o token
+        <code>{"{MODELO}"}</code> e, opcionalmente, um padrão próprio de patrimônio
+        para este modelo.
+      </p>
+    </div>
+
+    <div class="grid gap-4 md:grid-cols-3">
+      <div class="space-y-1.5">
+        <label
+          class="text-sm font-medium text-foreground"
+          for="model-label-code">Código curto ({"{MODELO}"})</label
+        >
+        <Input
+          id="model-label-code"
+          data-testid="input-model-label-code"
+          bind:value={labelCode}
+          maxlength={8}
+          placeholder="Ex.: PLI"
+          disabled={readonly}
+        />
+      </div>
+      <div class="space-y-1.5 md:col-span-2">
+        <label
+          class="text-sm font-medium text-foreground"
+          for="model-label-pattern">Padrão de etiqueta (opcional)</label
+        >
+        <Input
+          id="model-label-pattern"
+          data-testid="input-model-label-pattern"
+          bind:value={labelPattern}
+          placeholder="Ex.: {'{MODELO}'}-{'{SEQ:4}'} (vazio = herda da categoria/empresa)"
+          disabled={readonly}
+        />
+      </div>
+    </div>
+
+    {#if modelLabelPreviewError}
+      <p
+        class="text-xs text-destructive"
+        data-testid="model-label-preview-error"
+      >
+        {modelLabelPreviewError}
+      </p>
+    {:else if modelLabelPreview}
+      <p class="text-xs text-muted-foreground">
+        Próxima etiqueta estimada:
+        <code
+          class="ml-1 font-mono font-semibold text-primary"
+          data-testid="model-label-preview-code"
+          >{modelLabelPreview.next_code}</code
+        >
+        (padrão efetivo: <code>{modelLabelPreview.resolved_pattern}</code>)
+      </p>
+    {/if}
   </div>
 
   <div class="flex items-center justify-end gap-3">
