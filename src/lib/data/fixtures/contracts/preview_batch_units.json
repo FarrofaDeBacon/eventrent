@@ -3,6 +3,7 @@
   "is_public": false,
   "has_return_value": true,
   "sample_output": {
+    "container_preview": null,
     "counter_key": "ILU-2026",
     "current_seq": 0,
     "resolved_pattern": "{CAT}-{ANO}-{SEQ:4}",

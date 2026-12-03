@@ -88,6 +88,7 @@ fn parse_unit_batch_row(row: &sqlx::sqlite::SqliteRow) -> UnitBatch {
         notes: row.get("notes"),
         created_at: row.get("created_at"),
         created_by: row.get("created_by"),
+        created_container_ids: Vec::new(),
     }
 }
 

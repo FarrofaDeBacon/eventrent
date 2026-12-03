@@ -19,6 +19,8 @@
     getInventoryRepository,
     hasPermission,
     PERMISSIONS,
+    type ContainerType,
+    type EquipmentContainerWithCount,
     type EquipmentModel,
     type PreviewBatchResult,
     type UnitBatchDetails,
@@ -54,6 +56,7 @@
   let models = $state<EquipmentModel[]>([]);
   let warehouses = $state<Warehouse[]>([]);
   let suppliers = $state<Array<{ id: string; name: string }>>([]);
+  let containers = $state<EquipmentContainerWithCount[]>([]);
   let recentBatches = $state<UnitBatchDetails[]>([]);
 
   // Formulário de Entrada em Lote
@@ -69,11 +72,19 @@
   let serialNumbersRaw = $state("");
   let notes = $state("");
 
+  // Passo "Distribuir em cases"
+  let caseDistributionMode = $state<"none" | "auto" | "existing">("none");
+  let unitsPerCase = $state(10);
+  let caseContainerType = $state<ContainerType>("flight_case");
+  let caseNamePrefix = $state("");
+  let selectedExistingContainerIds = $state<string[]>([]);
+
   // Estado de Pré-visualização
   let previewLoading = $state(false);
   let previewResult = $state<PreviewBatchResult | null>(null);
   let submitting = $state(false);
   let lastCreatedBatchId = $state<string | null>(null);
+  let lastCreatedContainerIds = $state<string[]>([]);
   let pendingRequestId = $state(
     typeof crypto !== "undefined" && "randomUUID" in crypto
       ? crypto.randomUUID()
@@ -84,16 +95,18 @@
     loading = true;
     error = null;
     try {
-      const [modelsRes, whList, suppRes, batchesRes] = await Promise.all([
-        catalogRepo
-          .listEquipmentModels({ limit: 500 })
-          .catch(() => ({ items: [] })),
-        repo.listWarehouses(false).catch(() => []),
-        customerRepo
-          .listCustomers({ role_filter: "supplier", limit: 300 })
-          .catch(() => ({ items: [] })),
-        repo.listUnitBatches({ limit: 20 }).catch(() => []),
-      ]);
+      const [modelsRes, whList, suppRes, batchesRes, contList] =
+        await Promise.all([
+          catalogRepo
+            .listEquipmentModels({ limit: 500 })
+            .catch(() => ({ items: [] })),
+          repo.listWarehouses(false).catch(() => []),
+          customerRepo
+            .listCustomers({ role_filter: "supplier", limit: 300 })
+            .catch(() => ({ items: [] })),
+          repo.listUnitBatches({ limit: 20 }).catch(() => []),
+          repo.listContainers().catch(() => []),
+        ]);
 
       // Apenas modelos serializados podem ter unidades/tombamento
       models = modelsRes.items
@@ -102,6 +115,7 @@
       warehouses = whList;
       suppliers = suppRes.items.map((s) => ({ id: s.id, name: s.name }));
       recentBatches = batchesRes;
+      containers = contList;
 
       if (warehouses.length > 0 && !selectedWarehouseId) {
         selectedWarehouseId = warehouses[0].id;
@@ -116,6 +130,25 @@
     }
   }
 
+  let warehouseContainers = $derived(
+    containers.filter(
+      (c) =>
+        c.container.status === "active" &&
+        (!selectedWarehouseId ||
+          c.container.current_warehouse_id === selectedWarehouseId),
+    ),
+  );
+
+  function toggleExistingContainer(id: string) {
+    if (selectedExistingContainerIds.includes(id)) {
+      selectedExistingContainerIds = selectedExistingContainerIds.filter(
+        (x) => x !== id,
+      );
+    } else {
+      selectedExistingContainerIds = [...selectedExistingContainerIds, id];
+    }
+  }
+
   async function updatePreview() {
     const numQty =
       typeof quantity === "number" ? quantity : parseInt(String(quantity), 10);
@@ -124,12 +157,18 @@
       return;
     }
 
+    const numUpc =
+      caseDistributionMode === "auto"
+        ? Math.max(1, parseInt(String(unitsPerCase), 10) || 1)
+        : undefined;
+
     previewLoading = true;
     try {
       const res = await repo.previewBatchUnits({
         equipment_model_id: selectedModelId,
         quantity: Math.min(Math.max(1, numQty), 500),
         custom_label_pattern: customLabelPattern.trim() || undefined,
+        units_per_case: numUpc,
       });
       previewResult = res;
     } catch (err) {
@@ -140,6 +179,11 @@
   }
 
   $effect(() => {
+    void selectedModelId;
+    void quantity;
+    void customLabelPattern;
+    void caseDistributionMode;
+    void unitsPerCase;
     if (selectedModelId && quantity >= 1) {
       updatePreview();
     }
@@ -178,6 +222,38 @@
         }
       }
 
+      let distributeIntoCases:
+        | {
+            units_per_case?: number;
+            container_type?: ContainerType;
+            name_prefix?: string;
+            existing_container_ids?: string[];
+          }
+        | undefined = undefined;
+
+      if (caseDistributionMode === "auto") {
+        const upc = parseInt(String(unitsPerCase), 10);
+        if (isNaN(upc) || upc < 1 || upc > 500) {
+          toast.error("Unidades por case deve estar entre 1 e 500.");
+          submitting = false;
+          return;
+        }
+        distributeIntoCases = {
+          units_per_case: upc,
+          container_type: caseContainerType,
+          name_prefix: caseNamePrefix.trim() || undefined,
+        };
+      } else if (caseDistributionMode === "existing") {
+        if (selectedExistingContainerIds.length === 0) {
+          toast.error("Selecione ao menos um case existente no depósito.");
+          submitting = false;
+          return;
+        }
+        distributeIntoCases = {
+          existing_container_ids: selectedExistingContainerIds,
+        };
+      }
+
       const res = await repo.createUnitBatch({
         request_id: pendingRequestId,
         equipment_model_id: selectedModelId,
@@ -193,17 +269,28 @@
         cost_price_cents: costCents,
         serial_numbers: serials.length > 0 ? serials : undefined,
         notes: notes.trim() || undefined,
+        distribute_into_cases: distributeIntoCases,
       });
 
       lastCreatedBatchId = res.id;
+      lastCreatedContainerIds = res.created_container_ids ?? [];
       pendingRequestId =
         typeof crypto !== "undefined" && "randomUUID" in crypto
           ? crypto.randomUUID()
           : `req-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-      toast.success(`Lote de ${numQty} unidades criado com sucesso!`);
+      toast.success(
+        lastCreatedContainerIds.length > 0
+          ? `Lote de ${numQty} unidades criado e distribuído em ${lastCreatedContainerIds.length} case(s)!`
+          : `Lote de ${numQty} unidades criado com sucesso!`,
+      );
 
-      // Recarregar lotes recentes
-      recentBatches = await repo.listUnitBatches({ limit: 20 }).catch(() => []);
+      // Recarregar lotes recentes e contêineres
+      const [newBatches, newContainers] = await Promise.all([
+        repo.listUnitBatches({ limit: 20 }).catch(() => []),
+        repo.listContainers().catch(() => []),
+      ]);
+      recentBatches = newBatches;
+      containers = newContainers;
       serialNumbersRaw = "";
       updatePreview();
     } catch (err) {
@@ -348,6 +435,171 @@
                   &#123;ANO&#125;, &#123;PREFIXO&#125;, &#123;SEQ:N&#125;
                 </span>
               </div>
+            </div>
+
+            <!-- Passo: Distribuir em Cases (Contêineres) -->
+            <div
+              class="border-t border-border pt-4 space-y-3"
+              data-testid="section-distribute-cases"
+            >
+              <h3
+                class="flex items-center gap-2 text-sm font-semibold text-foreground"
+              >
+                <Boxes class="h-4 w-4 text-primary" />
+                Distribuir em Cases / Flight Cases (Mesma Transação)
+              </h3>
+              <div class="grid grid-cols-1 gap-2 sm:grid-cols-3 text-xs">
+                <label
+                  class="flex items-center gap-2 rounded-lg border p-2.5 cursor-pointer {caseDistributionMode ===
+                  'none'
+                    ? 'border-primary bg-primary/10 font-medium text-foreground'
+                    : 'border-border bg-background text-muted-foreground'}"
+                >
+                  <input
+                    type="radio"
+                    name="case-dist-mode"
+                    value="none"
+                    bind:group={caseDistributionMode}
+                    data-testid="radio-cases-none"
+                  />
+                  <span>Não distribuir (avulsas)</span>
+                </label>
+                <label
+                  class="flex items-center gap-2 rounded-lg border p-2.5 cursor-pointer {caseDistributionMode ===
+                  'auto'
+                    ? 'border-primary bg-primary/10 font-medium text-foreground'
+                    : 'border-border bg-background text-muted-foreground'}"
+                >
+                  <input
+                    type="radio"
+                    name="case-dist-mode"
+                    value="auto"
+                    bind:group={caseDistributionMode}
+                    data-testid="radio-cases-auto"
+                  />
+                  <span>Criar cases automaticamente</span>
+                </label>
+                <label
+                  class="flex items-center gap-2 rounded-lg border p-2.5 cursor-pointer {caseDistributionMode ===
+                  'existing'
+                    ? 'border-primary bg-primary/10 font-medium text-foreground'
+                    : 'border-border bg-background text-muted-foreground'}"
+                >
+                  <input
+                    type="radio"
+                    name="case-dist-mode"
+                    value="existing"
+                    bind:group={caseDistributionMode}
+                    data-testid="radio-cases-existing"
+                  />
+                  <span>Usar cases existentes</span>
+                </label>
+              </div>
+
+              {#if caseDistributionMode === "auto"}
+                <div
+                  class="grid grid-cols-1 gap-3 sm:grid-cols-3 rounded-lg border border-border bg-muted/20 p-3"
+                >
+                  <div>
+                    <label
+                      for="batch-units-per-case"
+                      class="block text-xs font-medium text-foreground mb-1"
+                    >
+                      Unidades por case *
+                    </label>
+                    <Input
+                      id="batch-units-per-case"
+                      data-testid="input-units-per-case"
+                      type="number"
+                      min="1"
+                      max="500"
+                      bind:value={unitsPerCase}
+                    />
+                  </div>
+                  <div>
+                    <label
+                      for="batch-case-type"
+                      class="block text-xs font-medium text-foreground mb-1"
+                    >
+                      Tipo de contêiner
+                    </label>
+                    <select
+                      id="batch-case-type"
+                      data-testid="select-case-type"
+                      bind:value={caseContainerType}
+                      class="w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground"
+                    >
+                      <option value="flight_case">Flight Case</option>
+                      <option value="rack">Rack</option>
+                      <option value="bag">Bag</option>
+                      <option value="pallet">Pallet</option>
+                      <option value="custom">Personalizado</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label
+                      for="batch-case-prefix"
+                      class="block text-xs font-medium text-foreground mb-1"
+                    >
+                      Nome base dos cases (opcional)
+                    </label>
+                    <Input
+                      id="batch-case-prefix"
+                      data-testid="input-case-name-prefix"
+                      placeholder="Ex.: Case Par LED"
+                      bind:value={caseNamePrefix}
+                    />
+                  </div>
+                </div>
+              {:else if caseDistributionMode === "existing"}
+                <div
+                  class="rounded-lg border border-border bg-muted/20 p-3 space-y-2 text-xs"
+                >
+                  {#if warehouseContainers.length === 0}
+                    <p class="text-muted-foreground">
+                      Nenhum case ativo disponível no depósito selecionado.
+                    </p>
+                  {:else}
+                    <p class="text-muted-foreground">
+                      Selecione os cases do depósito para distribuir as unidades
+                      em ordem de etiqueta:
+                    </p>
+                    <div class="max-h-36 overflow-y-auto space-y-1">
+                      {#each warehouseContainers as item (item.container.id)}
+                        {@const free = Math.max(
+                          0,
+                          item.container.capacity - item.units_count,
+                        )}
+                        <label
+                          class="flex items-center justify-between rounded border border-border bg-background px-2.5 py-1.5 cursor-pointer"
+                        >
+                          <span class="flex items-center gap-2">
+                            <input
+                              type="checkbox"
+                              checked={selectedExistingContainerIds.includes(
+                                item.container.id,
+                              )}
+                              onchange={() =>
+                                toggleExistingContainer(item.container.id)}
+                            />
+                            <span class="font-mono font-bold text-foreground">
+                              {item.container.code}
+                            </span>
+                            <span class="text-muted-foreground">
+                              {item.container.name}
+                            </span>
+                          </span>
+                          <Badge variant="outline">
+                            {free} vaga{free !== 1 ? "s" : ""} livre{free !== 1
+                              ? "s"
+                              : ""}
+                          </Badge>
+                        </label>
+                      {/each}
+                    </div>
+                  {/if}
+                </div>
+              {/if}
             </div>
 
             <!-- Dados Fiscais e Aquisição -->
@@ -557,6 +809,25 @@
                 </div>
               </div>
 
+              {#if previewResult.container_preview}
+                <div
+                  data-testid="batch-container-preview-summary"
+                  class="rounded-lg border border-primary/40 bg-primary/10 p-3 text-xs space-y-1"
+                >
+                  <div class="font-semibold text-primary">
+                    Distribuição em {previewResult.container_preview
+                      .cases_count}
+                    case{previewResult.container_preview.cases_count !== 1
+                      ? "s"
+                      : ""} ({previewResult.container_preview.units_per_case}
+                    un/case):
+                  </div>
+                  <div class="font-mono font-bold text-foreground">
+                    {previewResult.container_preview.summary}
+                  </div>
+                </div>
+              {/if}
+
               <!-- Lista de Tags Geradas -->
               <div class="space-y-1">
                 <span class="text-xs font-semibold text-foreground"
@@ -598,12 +869,16 @@
                     Lote criado com sucesso!
                   </div>
                   <a
-                    href={`/inventory/labels?batch_id=${lastCreatedBatchId}`}
+                    href={lastCreatedContainerIds.length > 0
+                      ? `/inventory/labels?batch_id=${lastCreatedBatchId}&container_ids=${encodeURIComponent(lastCreatedContainerIds.join(","))}`
+                      : `/inventory/labels?batch_id=${lastCreatedBatchId}`}
                     class="block w-full text-center rounded-md bg-primary py-2 text-xs font-semibold text-primary-foreground hover:bg-primary/90 transition-colors"
                     data-testid="btn-print-batch-labels"
                   >
                     <Printer class="mr-1 inline-block h-3.5 w-3.5" />
-                    Imprimir Etiquetas do Lote
+                    {lastCreatedContainerIds.length > 0
+                      ? `Imprimir Etiquetas das Unidades e ${lastCreatedContainerIds.length} Case(s)`
+                      : "Imprimir Etiquetas do Lote"}
                   </a>
                 </div>
               {/if}

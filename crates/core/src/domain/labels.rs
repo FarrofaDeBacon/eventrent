@@ -441,6 +441,8 @@ pub struct UnitBatch {
     pub notes: Option<String>,
     pub created_at: String,
     pub created_by: String,
+    #[serde(default)]
+    pub created_container_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -449,6 +451,18 @@ pub struct UnitBatchDetails {
     pub model_name: String,
     pub supplier_name: Option<String>,
     pub units_count: i64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct DistributeBatchIntoCasesInput {
+    #[serde(default)]
+    pub units_per_case: Option<i64>,
+    #[serde(default)]
+    pub container_type: Option<ContainerType>,
+    #[serde(default)]
+    pub name_prefix: Option<String>,
+    #[serde(default)]
+    pub existing_container_ids: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -471,6 +485,8 @@ pub struct CreateUnitBatchInput {
     pub initial_serial_numbers: Option<Vec<String>>,
     pub custom_label_pattern: Option<String>,
     pub container_id: Option<String>,
+    #[serde(default)]
+    pub distribute_into_cases: Option<DistributeBatchIntoCasesInput>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -478,6 +494,8 @@ pub struct PreviewBatchUnitsInput {
     pub equipment_model_id: String,
     pub quantity: i64,
     pub custom_label_pattern: Option<String>,
+    #[serde(default)]
+    pub units_per_case: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -486,12 +504,23 @@ pub struct BatchPreviewItem {
     pub patrimony_tag: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BatchContainerPreview {
+    pub cases_count: i64,
+    pub units_per_case: i64,
+    pub first_code: String,
+    pub last_code: String,
+    pub summary: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PreviewBatchResult {
     pub counter_key: String,
     pub current_seq: i64,
     pub resolved_pattern: String,
     pub tags: Vec<BatchPreviewItem>,
+    #[serde(default)]
+    pub container_preview: Option<BatchContainerPreview>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

@@ -262,6 +262,15 @@ export type StockMovementFilter = z.infer<typeof StockMovementFilterSchema>;
 // 4. LOTES DE TOMBAMENTO (Unit Batches)
 // ==========================================
 
+export const ContainerTypeSchema = z.enum([
+  "flight_case",
+  "rack",
+  "bag",
+  "pallet",
+  "custom",
+]);
+export type ContainerType = z.infer<typeof ContainerTypeSchema>;
+
 export const UnitBatchSchema = z.object({
   id: z.string(),
   tenant_id: z.string(),
@@ -278,6 +287,7 @@ export const UnitBatchSchema = z.object({
   notes: z.string().nullable().optional(),
   created_at: z.string(),
   created_by: z.string().nullable().optional(),
+  created_container_ids: z.array(z.string()).optional().default([]),
 });
 export type UnitBatch = z.infer<typeof UnitBatchSchema>;
 
@@ -289,6 +299,16 @@ export const UnitBatchDetailsSchema = z.object({
   last_tag: z.string().nullable().optional(),
 });
 export type UnitBatchDetails = z.infer<typeof UnitBatchDetailsSchema>;
+
+export const DistributeBatchIntoCasesInputSchema = z.object({
+  units_per_case: z.number().int().min(1).max(500).nullable().optional(),
+  container_type: ContainerTypeSchema.nullable().optional(),
+  name_prefix: z.string().nullable().optional(),
+  existing_container_ids: z.array(z.string()).nullable().optional(),
+});
+export type DistributeBatchIntoCasesInput = z.infer<
+  typeof DistributeBatchIntoCasesInputSchema
+>;
 
 export const CreateUnitBatchInputSchema = z.object({
   request_id: z.string().min(1, "Identificador de requisição é obrigatório"),
@@ -308,6 +328,9 @@ export const CreateUnitBatchInputSchema = z.object({
   custom_label_pattern: z.string().nullable().optional(),
   serial_numbers: z.array(z.string()).optional(),
   notes: z.string().nullable().optional(),
+  container_id: z.string().nullable().optional(),
+  distribute_into_cases:
+    DistributeBatchIntoCasesInputSchema.nullable().optional(),
 });
 export type CreateUnitBatchInput = z.infer<typeof CreateUnitBatchInputSchema>;
 
@@ -324,6 +347,7 @@ export const PreviewBatchUnitsInputSchema = z.object({
   equipment_model_id: z.string().min(1),
   quantity: z.number().int().positive(),
   custom_label_pattern: z.string().nullable().optional(),
+  units_per_case: z.number().int().min(1).max(500).nullable().optional(),
 });
 export type PreviewBatchUnitsInput = z.infer<
   typeof PreviewBatchUnitsInputSchema
@@ -335,26 +359,27 @@ export const BatchPreviewItemSchema = z.object({
 });
 export type BatchPreviewItem = z.infer<typeof BatchPreviewItemSchema>;
 
+export const BatchContainerPreviewSchema = z.object({
+  cases_count: z.number().int().positive(),
+  units_per_case: z.number().int().positive(),
+  first_code: z.string(),
+  last_code: z.string(),
+  summary: z.string(),
+});
+export type BatchContainerPreview = z.infer<typeof BatchContainerPreviewSchema>;
+
 export const PreviewBatchResultSchema = z.object({
   counter_key: z.string(),
   current_seq: z.number().int(),
   resolved_pattern: z.string(),
   tags: z.array(BatchPreviewItemSchema),
+  container_preview: BatchContainerPreviewSchema.nullable().optional(),
 });
 export type PreviewBatchResult = z.infer<typeof PreviewBatchResultSchema>;
 
 // ==========================================
 // 5. CONTÊINERES / FLIGHT CASES (Equipment Containers)
 // ==========================================
-
-export const ContainerTypeSchema = z.enum([
-  "flight_case",
-  "rack",
-  "bag",
-  "pallet",
-  "custom",
-]);
-export type ContainerType = z.infer<typeof ContainerTypeSchema>;
 
 export const ContainerStatusSchema = z.enum(["active", "decommissioned"]);
 export type ContainerStatus = z.infer<typeof ContainerStatusSchema>;

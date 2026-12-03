@@ -9402,6 +9402,7 @@ mod tests {
                     equipment_model_id: model_id.clone(),
                     quantity: 3,
                     custom_label_pattern: None,
+                    units_per_case: None,
                 },
             )
             .await
@@ -9446,6 +9447,7 @@ mod tests {
                     ]),
                     custom_label_pattern: None,
                     container_id: None,
+                    distribute_into_cases: None,
                 },
             )
             .await
@@ -10095,6 +10097,7 @@ mod tests {
             initial_serial_numbers: None,
             custom_label_pattern: None,
             container_id: None,
+            distribute_into_cases: None,
         };
 
         let batch1 = services
@@ -10384,6 +10387,7 @@ mod tests {
                         initial_serial_numbers: None,
                         custom_label_pattern: None,
                         container_id: None,
+                        distribute_into_cases: None,
                     },
                 )
                 .await
@@ -10596,6 +10600,7 @@ mod tests {
                     initial_serial_numbers: Some(vec!["SN-01".to_string(), "SN-02".to_string()]),
                     custom_label_pattern: None,
                     container_id: None,
+                    distribute_into_cases: None,
                 },
             )
             .await
@@ -10633,6 +10638,7 @@ mod tests {
                     ]),
                     custom_label_pattern: None,
                     container_id: None,
+                    distribute_into_cases: None,
                 },
             )
             .await;
@@ -10674,6 +10680,7 @@ mod tests {
                     initial_serial_numbers: Some(vec!["SN-03".to_string()]),
                     custom_label_pattern: None,
                     container_id: None,
+                    distribute_into_cases: None,
                 },
             )
             .await
@@ -10712,6 +10719,7 @@ mod tests {
                     initial_serial_numbers: None,
                     custom_label_pattern: None,
                     container_id: None,
+                    distribute_into_cases: None,
                 },
             )
             .await
@@ -10743,6 +10751,7 @@ mod tests {
                     initial_serial_numbers: None,
                     custom_label_pattern: None,
                     container_id: None,
+                    distribute_into_cases: None,
                 },
             )
             .await;
@@ -10892,6 +10901,7 @@ mod tests {
                     initial_serial_numbers: None,
                     custom_label_pattern: None,
                     container_id: None,
+                    distribute_into_cases: None,
                 },
             )
             .await
@@ -11669,6 +11679,7 @@ mod tests {
                     ]),
                     custom_label_pattern: None,
                     container_id: None,
+                    distribute_into_cases: None,
                 },
             )
             .await
@@ -12028,6 +12039,311 @@ mod tests {
                 .await
                 .unwrap(),
             0
+        );
+    }
+
+    #[tokio::test]
+    async fn test_r2_3_batch_100_units_distributed_in_10_cases_single_tx_and_existing_cases() {
+        use eventrent_core::{
+            ContainerType, ControlMode, CreateCategoryInput, CreateEquipmentContainerInput,
+            CreateEquipmentModelInput, CreateUnitBatchInput, DistributeBatchIntoCasesInput,
+            EquipmentUnitFilter, PhysicalCondition, PreviewBatchUnitsInput, SessionInfo,
+            PERM_CATALOG_MANAGE, PERM_CATALOG_READ, PERM_INVENTORY_MANAGE, PERM_INVENTORY_READ,
+        };
+
+        let pool = init_memory_db().await.unwrap();
+        let store = SqliteStore::new(pool.clone()).into_bundle();
+        let tenant_id = ensure_default_tenant(store.tenants.as_ref(), store.branding.as_ref())
+            .await
+            .unwrap();
+        contract_system_roles(&store, &tenant_id).await;
+        let wh = eventrent_core::ensure_default_inventory(&tenant_id, store.inventory.as_ref())
+            .await
+            .unwrap();
+
+        let now = Utc::now().to_rfc3339();
+        let user_id = Uuid::now_v7().to_string();
+        sqlx::query(
+            "INSERT INTO app_user (id, tenant_id, name, email, password_hash, role_id, active, created_at, updated_at)
+             VALUES (?, ?, 'Admin R23', 'admin@r23.local', 'hash', (SELECT id FROM role WHERE tenant_id = ? AND slug = 'owner'), 1, ?, ?)",
+        )
+        .bind(&user_id).bind(&tenant_id).bind(&tenant_id).bind(&now).bind(&now)
+        .execute(&pool).await.unwrap();
+
+        let session = SessionInfo {
+            user_id,
+            tenant_id: tenant_id.clone(),
+            name: "Admin R23".into(),
+            email: "admin@r23.local".into(),
+            role_id: "role_owner".into(),
+            role_name: "Proprietário".into(),
+            role_slug: "owner".into(),
+            permissions: vec![
+                PERM_CATALOG_READ.into(),
+                PERM_CATALOG_MANAGE.into(),
+                PERM_INVENTORY_READ.into(),
+                PERM_INVENTORY_MANAGE.into(),
+            ],
+            authenticated_at: now.clone(),
+            last_activity_at: now.clone(),
+            inactivity_timeout_minutes: 60,
+            auth_epoch: 1,
+        };
+
+        let services = CoreServices::new(store.clone());
+
+        let cat = services
+            .create_category(
+                &session,
+                &CreateCategoryInput {
+                    parent_id: None,
+                    name: "Iluminação".into(),
+                    description: None,
+                    sort_order: 1,
+                    label_code: Some("ILUM".into()),
+                    label_pattern: Some("{CAT}-{SEQ:4}".into()),
+                    active: true,
+                },
+            )
+            .await
+            .unwrap();
+
+        let model = services
+            .create_equipment_model(
+                &session,
+                &CreateEquipmentModelInput {
+                    category_id: cat.id.clone(),
+                    brand_id: None,
+                    name: "Par LED 18x12W".into(),
+                    model_code: Some("PLI".into()),
+                    sku: None,
+                    ean: None,
+                    ncm: None,
+                    description: None,
+                    control_mode: ControlMode::Serialized,
+                    weight_kg: None,
+                    length_cm: None,
+                    width_cm: None,
+                    height_cm: None,
+                    power_watts: None,
+                    voltage: None,
+                    amperage: None,
+                    requires_case: true,
+                    units_per_case: Some(10),
+                    daily_rate_cents: None,
+                    replacement_value_cents: None,
+                    cost_price_cents: None,
+                    label_code: Some("PLI".into()),
+                    label_pattern: Some("{MODELO}-{SEQ:4}".into()),
+                    active: true,
+                    attribute_values: vec![],
+                },
+            )
+            .await
+            .unwrap();
+
+        // 1. Pré-visualização de 100 unidades com 10 por case -> "PLI-0001 a PLI-0100 em CASE-0001 a CASE-0010"
+        let preview = services
+            .preview_batch_units(
+                &session,
+                &PreviewBatchUnitsInput {
+                    equipment_model_id: model.model.id.clone(),
+                    quantity: 100,
+                    custom_label_pattern: None,
+                    units_per_case: Some(10),
+                },
+            )
+            .await
+            .unwrap();
+        let cp = preview
+            .container_preview
+            .expect("container_preview presente");
+        assert_eq!(cp.cases_count, 10);
+        assert_eq!(cp.first_code, "CASE-0001");
+        assert_eq!(cp.last_code, "CASE-0010");
+        assert_eq!(cp.summary, "PLI-0001 a PLI-0100 em CASE-0001 a CASE-0010");
+
+        // 2. Cria lote de 100 unidades distribuídas em 10 cases NA MESMA TRANSAÇÃO
+        let batch = services
+            .create_unit_batch(
+                &session,
+                &CreateUnitBatchInput {
+                    request_id: "req-r23-100-in-10".into(),
+                    equipment_model_id: model.model.id.clone(),
+                    warehouse_id: wh.id.clone(),
+                    quantity: 100,
+                    total_cost_cents: None,
+                    cost_price_cents: None,
+                    supplier_id: None,
+                    invoice_number: None,
+                    acquisition_date: Some("2026-12-01".into()),
+                    warranty_expires_at: None,
+                    notes: None,
+                    physical_condition: Some(PhysicalCondition::New),
+                    initial_serial_numbers: None,
+                    custom_label_pattern: None,
+                    container_id: None,
+                    distribute_into_cases: Some(DistributeBatchIntoCasesInput {
+                        units_per_case: Some(10),
+                        container_type: Some(ContainerType::FlightCase),
+                        name_prefix: Some("Case Par LED".into()),
+                        existing_container_ids: None,
+                    }),
+                },
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(batch.created_container_ids.len(), 10);
+
+        let units = store
+            .inventory
+            .list_units(
+                &tenant_id,
+                &EquipmentUnitFilter {
+                    batch_id: Some(batch.id.clone()),
+                    limit: Some(500),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(units.len(), 100);
+        assert_eq!(units[0].patrimony_tag, "PLI-0001");
+        assert_eq!(units[99].patrimony_tag, "PLI-0100");
+
+        // Verifica distribuição exata em ordem de etiqueta (10 em cada case CASE-0001..CASE-0010)
+        for (case_idx, cid) in batch.created_container_ids.iter().enumerate() {
+            let cont = store
+                .inventory
+                .find_container_by_id(&tenant_id, cid)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(cont.code, format!("CASE-{:04}", case_idx + 1));
+            for offset in 0..10 {
+                let u = &units[case_idx * 10 + offset];
+                assert_eq!(
+                    u.container_id.as_deref(),
+                    Some(cid.as_str()),
+                    "Unidade {} deve pertencer ao {}",
+                    u.patrimony_tag,
+                    cont.code
+                );
+            }
+        }
+
+        // 3. Idempotência: repetir o mesmo request_id devolve os mesmos 10 created_container_ids sem duplicar cases
+        let replay = services
+            .create_unit_batch(
+                &session,
+                &CreateUnitBatchInput {
+                    request_id: "req-r23-100-in-10".into(),
+                    equipment_model_id: model.model.id.clone(),
+                    warehouse_id: wh.id.clone(),
+                    quantity: 100,
+                    total_cost_cents: None,
+                    cost_price_cents: None,
+                    supplier_id: None,
+                    invoice_number: None,
+                    acquisition_date: Some("2026-12-01".into()),
+                    warranty_expires_at: None,
+                    notes: None,
+                    physical_condition: Some(PhysicalCondition::New),
+                    initial_serial_numbers: None,
+                    custom_label_pattern: None,
+                    container_id: None,
+                    distribute_into_cases: Some(DistributeBatchIntoCasesInput {
+                        units_per_case: Some(10),
+                        container_type: Some(ContainerType::FlightCase),
+                        name_prefix: Some("Case Par LED".into()),
+                        existing_container_ids: None,
+                    }),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(replay.id, batch.id);
+        assert_eq!(replay.created_container_ids, batch.created_container_ids);
+
+        // 4. Distribuição em cases existentes no mesmo depósito
+        let ex1 = services
+            .create_container(
+                &session,
+                &CreateEquipmentContainerInput {
+                    code: None,
+                    name: "Case Existente A".into(),
+                    container_type: ContainerType::FlightCase,
+                    capacity: Some(3),
+                    current_warehouse_id: wh.id.clone(),
+                    notes: None,
+                },
+            )
+            .await
+            .unwrap();
+        let ex2 = services
+            .create_container(
+                &session,
+                &CreateEquipmentContainerInput {
+                    code: None,
+                    name: "Case Existente B".into(),
+                    container_type: ContainerType::FlightCase,
+                    capacity: Some(3),
+                    current_warehouse_id: wh.id.clone(),
+                    notes: None,
+                },
+            )
+            .await
+            .unwrap();
+
+        let batch2 = services
+            .create_unit_batch(
+                &session,
+                &CreateUnitBatchInput {
+                    request_id: "req-r23-existing-cases".into(),
+                    equipment_model_id: model.model.id.clone(),
+                    warehouse_id: wh.id.clone(),
+                    quantity: 5,
+                    total_cost_cents: None,
+                    cost_price_cents: None,
+                    supplier_id: None,
+                    invoice_number: None,
+                    acquisition_date: None,
+                    warranty_expires_at: None,
+                    notes: None,
+                    physical_condition: Some(PhysicalCondition::New),
+                    initial_serial_numbers: None,
+                    custom_label_pattern: None,
+                    container_id: None,
+                    distribute_into_cases: Some(DistributeBatchIntoCasesInput {
+                        units_per_case: None,
+                        container_type: None,
+                        name_prefix: None,
+                        existing_container_ids: Some(vec![ex1.id.clone(), ex2.id.clone()]),
+                    }),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            batch2.created_container_ids,
+            vec![ex1.id.clone(), ex2.id.clone()]
+        );
+        assert_eq!(
+            store
+                .inventory
+                .count_container_units(&tenant_id, &ex1.id)
+                .await
+                .unwrap(),
+            3
+        );
+        assert_eq!(
+            store
+                .inventory
+                .count_container_units(&tenant_id, &ex2.id)
+                .await
+                .unwrap(),
+            2
         );
     }
 }

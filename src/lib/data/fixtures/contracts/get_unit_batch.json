@@ -8,6 +8,7 @@
       "cost_price_cents": 50000,
       "created_at": "2026-11-20T10:00:00Z",
       "created_by": "018f0000-0000-7000-8000-000000000002",
+      "created_container_ids": [],
       "equipment_model_id": "018f0000-0000-7000-8000-000000000050",
       "id": "018f0000-0000-7000-8000-000000000090",
       "invoice_number": "NF-9988",

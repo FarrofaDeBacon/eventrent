@@ -614,7 +614,8 @@ pub fn build_fixture_for_command(cmd_name: &str) -> Option<ContractFixture> {
                         "sequence_number": 1,
                         "patrimony_tag": "ILU-2026-0001"
                     }
-                ]
+                ],
+                "container_preview": null
             }),
             standard_errors_for(false, true, false),
         ),
@@ -1092,7 +1093,8 @@ fn sample_unit_batch_json() -> serde_json::Value {
         "prefix_applied": "EQ",
         "notes": "Entrada em lote para turnê",
         "created_at": "2026-11-20T10:00:00Z",
-        "created_by": "018f0000-0000-7000-8000-000000000002"
+        "created_by": "018f0000-0000-7000-8000-000000000002",
+        "created_container_ids": []
     })
 }
 

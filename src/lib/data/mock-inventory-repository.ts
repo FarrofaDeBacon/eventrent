@@ -489,18 +489,80 @@ export class MockInventoryRepository implements InventoryRepository {
   // Unit Batches (Lotes de Tombamento)
   public batches: UnitBatch[] = [];
 
+  private resolveMockPattern(customPattern?: string | null): {
+    pattern: string;
+    counterKey: string;
+    render: (seq: number) => string;
+  } {
+    const raw = (
+      customPattern?.trim() || this.labelSettings.default_pattern
+    ).trim();
+    const match = raw.match(/\{SEQ:(\d+)\}/);
+    const width = match ? Number(match[1]) : 6;
+    const year = String(new Date().getFullYear());
+    const prefix = this.labelSettings.default_prefix;
+    const replaced = raw
+      .replaceAll("{PREFIXO}", prefix)
+      .replaceAll("{PREFIX}", prefix)
+      .replaceAll("{ANO}", year)
+      .replaceAll("{YYYY}", year)
+      .replaceAll("{YY}", year.slice(-2));
+    const counterKey =
+      replaced
+        .replace(/\{SEQ:\d+\}/, "")
+        .replace(/^[-_./\s]+|[-_./\s]+$/g, "")
+        .toUpperCase() || "GLOBAL";
+    return {
+      pattern: raw,
+      counterKey,
+      render: (seq: number) =>
+        match
+          ? replaced.replace(/\{SEQ:\d+\}/, String(seq).padStart(width, "0"))
+          : `${prefix}${String(seq).padStart(6, "0")}`,
+    };
+  }
+
   async previewBatchUnits(
     input: PreviewBatchUnitsInput,
   ): Promise<PreviewBatchResult> {
+    const { pattern, counterKey, render } = this.resolveMockPattern(
+      input.custom_label_pattern,
+    );
+    const currentSeq = this.counters.get(counterKey) ?? 0;
     const tags = Array.from({ length: input.quantity }, (_, i) => ({
-      sequence_number: i + 1,
-      patrimony_tag: `EQ${String(i + 1).padStart(6, "0")}`,
+      sequence_number: currentSeq + i + 1,
+      patrimony_tag: render(currentSeq + i + 1),
     }));
+
+    let container_preview: PreviewBatchResult["container_preview"] = null;
+    if (input.units_per_case && input.units_per_case >= 1) {
+      const upc = input.units_per_case;
+      const casesCount = Math.ceil(input.quantity / upc);
+      const caseStart = this.containerSeq;
+      const caseEnd = caseStart + casesCount - 1;
+      const firstCode = `CASE-${String(caseStart).padStart(4, "0")}`;
+      const lastCode = `CASE-${String(caseEnd).padStart(4, "0")}`;
+      const firstTag = tags[0]?.patrimony_tag ?? "";
+      const lastTag = tags[tags.length - 1]?.patrimony_tag ?? "";
+      const unitRange =
+        firstTag === lastTag ? firstTag : `${firstTag} a ${lastTag}`;
+      const caseRange =
+        firstCode === lastCode ? firstCode : `${firstCode} a ${lastCode}`;
+      container_preview = {
+        cases_count: casesCount,
+        units_per_case: upc,
+        first_code: firstCode,
+        last_code: lastCode,
+        summary: `${unitRange} em ${caseRange}`,
+      };
+    }
+
     return {
-      counter_key: "EQ",
-      current_seq: 0,
-      resolved_pattern: "{PREFIXO}{SEQ:6}",
+      counter_key: counterKey,
+      current_seq: currentSeq,
+      resolved_pattern: pattern,
       tags,
+      container_preview,
     };
   }
 
@@ -523,8 +585,82 @@ export class MockInventoryRepository implements InventoryRepository {
       totalCost !== null ? Math.floor(totalCost / input.quantity) : null;
     const rem = totalCost !== null ? totalCost % input.quantity : 0;
 
+    const { pattern, counterKey, render } = this.resolveMockPattern(
+      input.custom_label_pattern,
+    );
+    const currentSeq = this.counters.get(counterKey) ?? 0;
+    this.counters.set(counterKey, currentSeq + input.quantity);
+
+    const now = new Date().toISOString();
+    const batchId = `batch_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const unitContainerAssignments: Array<string | null> = Array.from(
+      { length: input.quantity },
+      () => input.container_id ?? null,
+    );
+    const createdContainerIds: string[] = [];
+
+    if (input.distribute_into_cases) {
+      const dist = input.distribute_into_cases;
+      if (
+        dist.existing_container_ids &&
+        dist.existing_container_ids.length > 0
+      ) {
+        let idx = 0;
+        for (const cid of dist.existing_container_ids) {
+          if (idx >= input.quantity) break;
+          const cont = this.containers.find(
+            (c) => c.id === cid && !c.deleted_at,
+          );
+          if (!cont) continue;
+          const occupied = this.units.filter(
+            (u) => !u.deleted_at && u.container_id === cid,
+          ).length;
+          const free = Math.max(0, cont.capacity - occupied);
+          const toPlace = Math.min(free, input.quantity - idx);
+          for (let k = 0; k < toPlace; k++) {
+            unitContainerAssignments[idx + k] = cid;
+          }
+          idx += toPlace;
+          if (toPlace > 0) createdContainerIds.push(cid);
+        }
+        if (idx < input.quantity) {
+          throw new Error(
+            "Capacidade livre insuficiente nos contêineres selecionados.",
+          );
+        }
+      } else if (dist.units_per_case && dist.units_per_case >= 1) {
+        const upc = dist.units_per_case;
+        const casesCount = Math.ceil(input.quantity / upc);
+        const prefixName = dist.name_prefix?.trim() || "Case Lote";
+        for (let cIdx = 0; cIdx < casesCount; cIdx++) {
+          const code = `CASE-${String(this.containerSeq++).padStart(4, "0")}`;
+          const cont: EquipmentContainer = {
+            id: `cont_${Date.now()}_${cIdx}_${Math.random().toString(36).slice(2, 5)}`,
+            tenant_id: "tenant_default",
+            code,
+            name: `${prefixName} #${cIdx + 1}`,
+            container_type: dist.container_type ?? "flight_case",
+            status: "active",
+            capacity: upc,
+            current_warehouse_id: input.warehouse_id,
+            notes: `Criado automaticamente no lote ${batchId}`,
+            created_at: now,
+            updated_at: now,
+            deleted_at: null,
+            created_by: "usr_mock",
+          };
+          this.containers.push(cont);
+          createdContainerIds.push(cont.id);
+        }
+        for (let i = 0; i < input.quantity; i++) {
+          unitContainerAssignments[i] =
+            createdContainerIds[Math.floor(i / upc)];
+        }
+      }
+    }
+
     const batch: UnitBatch = {
-      id: `batch_${Date.now()}`,
+      id: batchId,
       tenant_id: "tenant_default",
       request_id: input.request_id,
       equipment_model_id: input.equipment_model_id,
@@ -535,23 +671,23 @@ export class MockInventoryRepository implements InventoryRepository {
       total_cost_cents: totalCost,
       cost_price_cents: baseCost,
       quantity: input.quantity,
-      prefix_applied: input.custom_label_pattern ?? "EQ",
+      prefix_applied: pattern,
       notes: input.notes ?? null,
-      created_at: new Date().toISOString(),
+      created_at: now,
       created_by: "usr_mock",
+      created_container_ids: createdContainerIds,
     };
     this.batches.push(batch);
 
     // Criar as unidades correspondentes no mock para consistência
-    const startNum = this.units.length + 1;
     for (let i = 0; i < input.quantity; i++) {
-      const seq = startNum + i;
-      const tag = `EQ${String(seq).padStart(6, "0")}`;
+      const seq = currentSeq + i + 1;
+      const tag = render(seq);
       const serial = input.serial_numbers?.[i] ?? null;
       const unitCost =
         baseCost !== null ? (i < rem ? baseCost + 1 : baseCost) : null;
       this.units.push({
-        id: `unit_${Date.now()}_${i}`,
+        id: `unit_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 5)}`,
         tenant_id: "tenant_default",
         equipment_model_id: input.equipment_model_id,
         warehouse_id: input.warehouse_id,
@@ -570,10 +706,10 @@ export class MockInventoryRepository implements InventoryRepository {
         usage_hours: 0,
         location_note: null,
         batch_id: batch.id,
-        container_id: null,
+        container_id: unitContainerAssignments[i],
         active: true,
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
+        created_at: now,
+        updated_at: now,
         deleted_at: null,
         created_by: "usr_mock",
       });

@@ -1687,11 +1687,57 @@ impl CoreServices {
             });
         }
 
+        let container_preview = if let Some(upc) = input.units_per_case {
+            if !(1..=MAX_BATCH_QUANTITY).contains(&upc) {
+                return Err(CoreError::Validation(format!(
+                    "Unidades por case deve estar entre 1 e {MAX_BATCH_QUANTITY}."
+                )));
+            }
+            let cases_count = (input.quantity + upc - 1) / upc;
+            let current_case_seq = self
+                .stores
+                .inventory
+                .peek_patrimony_counter(&session.tenant_id, DEFAULT_CONTAINER_COUNTER_KEY)
+                .await?;
+            let first_case_seq = current_case_seq + 1;
+            let last_case_seq = current_case_seq + cases_count;
+            let first_code = format!("{DEFAULT_CONTAINER_COUNTER_KEY}-{first_case_seq:04}");
+            let last_code = format!("{DEFAULT_CONTAINER_COUNTER_KEY}-{last_case_seq:04}");
+            let first_tag = tags
+                .first()
+                .map(|t| t.patrimony_tag.as_str())
+                .unwrap_or_default();
+            let last_tag = tags
+                .last()
+                .map(|t| t.patrimony_tag.as_str())
+                .unwrap_or_default();
+            let unit_range = if first_tag == last_tag {
+                first_tag.to_string()
+            } else {
+                format!("{first_tag} a {last_tag}")
+            };
+            let case_range = if first_code == last_code {
+                first_code.clone()
+            } else {
+                format!("{first_code} a {last_code}")
+            };
+            Some(BatchContainerPreview {
+                cases_count,
+                units_per_case: upc,
+                first_code,
+                last_code,
+                summary: format!("{unit_range} em {case_range}"),
+            })
+        } else {
+            None
+        };
+
         Ok(PreviewBatchResult {
             counter_key: scheme.counter_key,
             current_seq,
             resolved_pattern: scheme.parsed_pattern.raw,
             tags,
+            container_preview,
         })
     }
 
@@ -1768,11 +1814,30 @@ impl CoreServices {
                 let unit_costs = unit_costs.clone();
                 Box::pin(async move {
                     // Idempotência estrita por (tenant_id, request_id): repetir devolve o MESMO lote
-                    if let Some(existing_batch) = stores
+                    if let Some(mut existing_batch) = stores
                         .inventory()
                         .find_unit_batch_by_request_id(&session.tenant_id, &req_id)
                         .await?
                     {
+                        let existing_units = stores
+                            .inventory()
+                            .list_units(
+                                &session.tenant_id,
+                                &EquipmentUnitFilter {
+                                    batch_id: Some(existing_batch.id.clone()),
+                                    limit: Some(MAX_BATCH_QUANTITY as usize),
+                                    ..Default::default()
+                                },
+                            )
+                            .await?;
+                        let mut seen_c = std::collections::HashSet::<String>::new();
+                        for u in existing_units {
+                            if let Some(cid) = u.container_id {
+                                if seen_c.insert(cid.clone()) {
+                                    existing_batch.created_container_ids.push(cid);
+                                }
+                            }
+                        }
                         return Ok(existing_batch);
                     }
 
@@ -1821,6 +1886,18 @@ impl CoreServices {
                         }
                     }
 
+                    if inp.container_id.is_some() && inp.distribute_into_cases.is_some() {
+                        return Err(CoreError::Validation(
+                            "Informe ou container_id único ou distribute_into_cases, não ambos simultaneamente."
+                                .to_string(),
+                        ));
+                    }
+
+                    let mut unit_container_assignments: Vec<Option<String>> =
+                        vec![None; inp.quantity as usize];
+                    let mut batch_container_ids: Vec<String> = Vec::new();
+                    let mut cases_audit_summary = String::new();
+
                     if let Some(ref cid) = inp.container_id {
                         let cont = stores
                             .inventory()
@@ -1852,6 +1929,10 @@ impl CoreServices {
                                 inp.quantity
                             )));
                         }
+                        for slot in &mut unit_container_assignments {
+                            *slot = Some(cid.clone());
+                        }
+                        batch_container_ids.push(cid.clone());
                     }
 
                     let scheme = resolve_label_scheme(
@@ -1881,6 +1962,154 @@ impl CoreServices {
                     let batch_id = Uuid::now_v7().to_string();
                     let acq_date = inp.acquisition_date.clone().or_else(|| Some(now.clone()));
 
+                    // Distribuição em cases dentro da MESMA transação atômica do lote
+                    if let Some(ref dist) = inp.distribute_into_cases {
+                        let existing_ids: Vec<String> = dist
+                            .existing_container_ids
+                            .as_ref()
+                            .map(|list| {
+                                let mut seen = std::collections::HashSet::new();
+                                list.iter()
+                                    .map(|s| s.trim().to_string())
+                                    .filter(|s| !s.is_empty() && seen.insert(s.clone()))
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+
+                        if !existing_ids.is_empty() {
+                            let mut assigned_idx = 0usize;
+                            let mut used_codes = Vec::new();
+                            for cid in &existing_ids {
+                                if assigned_idx >= inp.quantity as usize {
+                                    break;
+                                }
+                                let cont = stores
+                                    .inventory()
+                                    .find_container_by_id(&session.tenant_id, cid)
+                                    .await?
+                                    .ok_or_else(|| {
+                                        CoreError::NotFound(format!(
+                                            "Contêiner '{cid}' não encontrado."
+                                        ))
+                                    })?;
+                                if cont.status != ContainerStatus::Active {
+                                    return Err(CoreError::Validation(format!(
+                                        "Contêiner '{}' está baixado ou inativo e não pode receber unidades.",
+                                        cont.code
+                                    )));
+                                }
+                                if cont.current_warehouse_id != inp.warehouse_id {
+                                    return Err(CoreError::Validation(format!(
+                                        "Contêiner '{}' pertence a outro depósito e não pode receber unidades deste lote.",
+                                        cont.code
+                                    )));
+                                }
+                                let occupied = stores
+                                    .inventory()
+                                    .count_container_units(&session.tenant_id, cid)
+                                    .await?;
+                                let free_slots = (cont.capacity - occupied).max(0) as usize;
+                                if free_slots == 0 {
+                                    continue;
+                                }
+                                let to_place =
+                                    free_slots.min(inp.quantity as usize - assigned_idx);
+                                for slot in unit_container_assignments
+                                    .iter_mut()
+                                    .skip(assigned_idx)
+                                    .take(to_place)
+                                {
+                                    *slot = Some(cont.id.clone());
+                                }
+                                assigned_idx += to_place;
+                                batch_container_ids.push(cont.id.clone());
+                                used_codes.push(cont.code);
+                            }
+                            if assigned_idx < inp.quantity as usize {
+                                return Err(CoreError::Validation(format!(
+                                    "Capacidade livre insuficiente nos contêineres selecionados: cabem apenas {assigned_idx} de {} unidades.",
+                                    inp.quantity
+                                )));
+                            }
+                            cases_audit_summary =
+                                format!(" Distribuído em {} case(s) existente(s): {}.", used_codes.len(), used_codes.join(", "));
+                        } else if let Some(upc) = dist.units_per_case {
+                            if !(1..=MAX_BATCH_QUANTITY).contains(&upc) {
+                                return Err(CoreError::Validation(format!(
+                                    "Unidades por case deve estar entre 1 e {MAX_BATCH_QUANTITY}."
+                                )));
+                            }
+                            let cases_count = (inp.quantity + upc - 1) / upc;
+                            let (case_start, case_end) = stores
+                                .inventory()
+                                .reserve_patrimony_block(
+                                    &session.tenant_id,
+                                    DEFAULT_CONTAINER_COUNTER_KEY,
+                                    cases_count,
+                                )
+                                .await?;
+
+                            let base_name = dist
+                                .name_prefix
+                                .as_deref()
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .map(str::to_string)
+                                .unwrap_or_else(|| format!("Case {}", model.name));
+                            crate::domain::validation::ensure_no_control_or_invisible_chars(
+                                "name_prefix",
+                                &base_name,
+                            )?;
+                            let cont_type =
+                                dist.container_type.unwrap_or(ContainerType::FlightCase);
+
+                            let mut first_case_code = String::new();
+                            let mut last_case_code = String::new();
+                            for (case_idx, case_seq) in (case_start..=case_end).enumerate() {
+                                let code = format!("{DEFAULT_CONTAINER_COUNTER_KEY}-{case_seq:04}");
+                                if case_idx == 0 {
+                                    first_case_code = code.clone();
+                                }
+                                last_case_code = code.clone();
+                                let full_name = format!("{base_name} #{}", case_idx + 1);
+                                let truncated_name: String = full_name
+                                    .chars()
+                                    .take(MAX_CONTAINER_NAME_LEN)
+                                    .collect();
+                                let container = EquipmentContainer {
+                                    id: Uuid::now_v7().to_string(),
+                                    tenant_id: session.tenant_id.clone(),
+                                    code,
+                                    name: truncated_name,
+                                    container_type: cont_type,
+                                    status: ContainerStatus::Active,
+                                    capacity: upc,
+                                    current_warehouse_id: inp.warehouse_id.clone(),
+                                    notes: Some(format!("Criado automaticamente no lote {batch_id}")),
+                                    created_at: now.clone(),
+                                    updated_at: now.clone(),
+                                    deleted_at: None,
+                                    created_by: Some(session.user_id.clone()),
+                                };
+                                stores.inventory().create_container(&container).await?;
+                                batch_container_ids.push(container.id);
+                            }
+
+                            for (u_idx, slot) in unit_container_assignments.iter_mut().enumerate() {
+                                let case_bucket = u_idx / (upc as usize);
+                                *slot = Some(batch_container_ids[case_bucket].clone());
+                            }
+                            cases_audit_summary = format!(
+                                " Distribuído em {cases_count} case(s) ({first_case_code} a {last_case_code}, até {upc} un/case)."
+                            );
+                        } else {
+                            return Err(CoreError::Validation(
+                                "Para distribuir o lote em cases, informe units_per_case ou existing_container_ids."
+                                    .to_string(),
+                            ));
+                        }
+                    }
+
                     let batch = UnitBatch {
                         id: batch_id.clone(),
                         tenant_id: session.tenant_id.clone(),
@@ -1897,6 +2126,7 @@ impl CoreServices {
                         notes: inp.notes.clone(),
                         created_at: now.clone(),
                         created_by: session.user_id.clone(),
+                        created_container_ids: batch_container_ids.clone(),
                     };
 
                     stores.inventory().create_unit_batch(&batch).await?;
@@ -1941,7 +2171,7 @@ impl CoreServices {
                             usage_hours: 0,
                             location_note: None,
                             batch_id: Some(batch_id.clone()),
-                            container_id: inp.container_id.clone(),
+                            container_id: unit_container_assignments[idx].clone(),
                             active: true,
                             created_at: now.clone(),
                             updated_at: now.clone(),
@@ -1978,13 +2208,14 @@ impl CoreServices {
                         "unit_batch",
                         &batch.id,
                         &format!(
-                            "Lote '{}' criado com {} unidades do modelo '{}' no depósito '{}'. Faixa patrimonial: {} a {}.",
+                            "Lote '{}' criado com {} unidades do modelo '{}' no depósito '{}'. Faixa patrimonial: {} a {}.{}",
                             batch.id,
                             batch.quantity,
                             model.name,
                             wh.name,
                             start_seq,
                             end_seq,
+                            cases_audit_summary,
                         ),
                     );
                     stores.audit().append(&audit).await?;
