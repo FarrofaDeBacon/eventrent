@@ -12346,4 +12346,360 @@ mod tests {
             2
         );
     }
+
+    #[tokio::test]
+    async fn test_r3_rev2_print_log_validates_tenant_units_unique_and_exact_count() {
+        use eventrent_core::{
+            ControlMode, CreateCategoryInput, CreateEquipmentModelInput, CreateUnitBatchInput,
+            EquipmentUnitFilter, PhysicalCondition, RecordLabelPrintLogInput, SessionInfo,
+            PERM_CATALOG_MANAGE, PERM_CATALOG_READ, PERM_INVENTORY_MANAGE, PERM_INVENTORY_READ,
+        };
+
+        let pool = init_memory_db().await.unwrap();
+        let store = SqliteStore::new(pool.clone()).into_bundle();
+        let tenant_a = ensure_default_tenant(store.tenants.as_ref(), store.branding.as_ref())
+            .await
+            .unwrap();
+        contract_system_roles(&store, &tenant_a).await;
+        let wh_a = eventrent_core::ensure_default_inventory(&tenant_a, store.inventory.as_ref())
+            .await
+            .unwrap();
+
+        let now = Utc::now().to_rfc3339();
+        let user_a = Uuid::now_v7().to_string();
+        sqlx::query(
+            "INSERT INTO app_user (id, tenant_id, name, email, password_hash, role_id, active, created_at, updated_at)
+             VALUES (?, ?, 'Admin A', 'a@r3rev2.local', 'hash', (SELECT id FROM role WHERE tenant_id = ? AND slug = 'owner'), 1, ?, ?)",
+        )
+        .bind(&user_a).bind(&tenant_a).bind(&tenant_a).bind(&now).bind(&now)
+        .execute(&pool).await.unwrap();
+
+        let sess_a = SessionInfo {
+            user_id: user_a,
+            tenant_id: tenant_a.clone(),
+            name: "Admin A".into(),
+            email: "a@r3rev2.local".into(),
+            role_id: "role_a".into(),
+            role_name: "Proprietário".into(),
+            role_slug: "owner".into(),
+            permissions: vec![
+                PERM_CATALOG_READ.into(),
+                PERM_CATALOG_MANAGE.into(),
+                PERM_INVENTORY_READ.into(),
+                PERM_INVENTORY_MANAGE.into(),
+            ],
+            authenticated_at: now.clone(),
+            last_activity_at: now.clone(),
+            inactivity_timeout_minutes: 60,
+            auth_epoch: 1,
+        };
+
+        // Cria Tenant B com uma unidade própria
+        let tenant_b = Uuid::now_v7().to_string();
+        sqlx::query("INSERT INTO tenant (id, tenant_id, name, slug, created_at, updated_at) VALUES (?, ?, 'Tenant B', 'tenant-b-r3rev2', ?, ?)")
+            .bind(&tenant_b).bind(&tenant_b).bind(&now).bind(&now)
+            .execute(&pool).await.unwrap();
+        contract_system_roles(&store, &tenant_b).await;
+        let wh_b = eventrent_core::ensure_default_inventory(&tenant_b, store.inventory.as_ref())
+            .await
+            .unwrap();
+        let user_b = Uuid::now_v7().to_string();
+        sqlx::query(
+            "INSERT INTO app_user (id, tenant_id, name, email, password_hash, role_id, active, created_at, updated_at)
+             VALUES (?, ?, 'Admin B', 'b@r3rev2.local', 'hash', (SELECT id FROM role WHERE tenant_id = ? AND slug = 'owner'), 1, ?, ?)",
+        )
+        .bind(&user_b).bind(&tenant_b).bind(&tenant_b).bind(&now).bind(&now)
+        .execute(&pool).await.unwrap();
+        let sess_b = SessionInfo {
+            user_id: user_b,
+            tenant_id: tenant_b.clone(),
+            name: "Admin B".into(),
+            email: "b@r3rev2.local".into(),
+            role_id: "role_b".into(),
+            role_name: "Proprietário".into(),
+            role_slug: "owner".into(),
+            permissions: sess_a.permissions.clone(),
+            authenticated_at: now.clone(),
+            last_activity_at: now.clone(),
+            inactivity_timeout_minutes: 60,
+            auth_epoch: 1,
+        };
+
+        let services = CoreServices::new(store.clone());
+
+        let cat_a = services
+            .create_category(
+                &sess_a,
+                &CreateCategoryInput {
+                    parent_id: None,
+                    name: "Som".into(),
+                    description: None,
+                    sort_order: 1,
+                    label_code: Some("SOM".into()),
+                    label_pattern: Some("{CAT}-{SEQ:4}".into()),
+                    active: true,
+                },
+            )
+            .await
+            .unwrap();
+        let mod_a = services
+            .create_equipment_model(
+                &sess_a,
+                &CreateEquipmentModelInput {
+                    category_id: cat_a.id.clone(),
+                    brand_id: None,
+                    name: "Caixa Ativa".into(),
+                    model_code: None,
+                    sku: None,
+                    ean: None,
+                    ncm: None,
+                    description: None,
+                    control_mode: ControlMode::Serialized,
+                    weight_kg: None,
+                    length_cm: None,
+                    width_cm: None,
+                    height_cm: None,
+                    power_watts: None,
+                    voltage: None,
+                    amperage: None,
+                    requires_case: false,
+                    units_per_case: None,
+                    daily_rate_cents: None,
+                    replacement_value_cents: None,
+                    cost_price_cents: None,
+                    label_code: None,
+                    label_pattern: None,
+                    active: true,
+                    attribute_values: vec![],
+                },
+            )
+            .await
+            .unwrap();
+        let batch_a = services
+            .create_unit_batch(
+                &sess_a,
+                &CreateUnitBatchInput {
+                    request_id: "req-r3rev2-a".into(),
+                    equipment_model_id: mod_a.model.id.clone(),
+                    warehouse_id: wh_a.id.clone(),
+                    quantity: 2,
+                    total_cost_cents: None,
+                    cost_price_cents: None,
+                    supplier_id: None,
+                    invoice_number: None,
+                    acquisition_date: None,
+                    warranty_expires_at: None,
+                    notes: None,
+                    physical_condition: Some(PhysicalCondition::New),
+                    initial_serial_numbers: None,
+                    custom_label_pattern: None,
+                    container_id: None,
+                    distribute_into_cases: None,
+                },
+            )
+            .await
+            .unwrap();
+        let units_a = store
+            .inventory
+            .list_units(
+                &tenant_a,
+                &EquipmentUnitFilter {
+                    batch_id: Some(batch_a.id.clone()),
+                    limit: Some(10),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+
+        let cat_b = services
+            .create_category(
+                &sess_b,
+                &CreateCategoryInput {
+                    parent_id: None,
+                    name: "Som B".into(),
+                    description: None,
+                    sort_order: 1,
+                    label_code: Some("SOMB".into()),
+                    label_pattern: Some("{CAT}-{SEQ:4}".into()),
+                    active: true,
+                },
+            )
+            .await
+            .unwrap();
+        let mod_b = services
+            .create_equipment_model(
+                &sess_b,
+                &CreateEquipmentModelInput {
+                    category_id: cat_b.id.clone(),
+                    brand_id: None,
+                    name: "Caixa B".into(),
+                    model_code: None,
+                    sku: None,
+                    ean: None,
+                    ncm: None,
+                    description: None,
+                    control_mode: ControlMode::Serialized,
+                    weight_kg: None,
+                    length_cm: None,
+                    width_cm: None,
+                    height_cm: None,
+                    power_watts: None,
+                    voltage: None,
+                    amperage: None,
+                    requires_case: false,
+                    units_per_case: None,
+                    daily_rate_cents: None,
+                    replacement_value_cents: None,
+                    cost_price_cents: None,
+                    label_code: None,
+                    label_pattern: None,
+                    active: true,
+                    attribute_values: vec![],
+                },
+            )
+            .await
+            .unwrap();
+        let batch_b = services
+            .create_unit_batch(
+                &sess_b,
+                &CreateUnitBatchInput {
+                    request_id: "req-r3rev2-b".into(),
+                    equipment_model_id: mod_b.model.id.clone(),
+                    warehouse_id: wh_b.id.clone(),
+                    quantity: 1,
+                    total_cost_cents: None,
+                    cost_price_cents: None,
+                    supplier_id: None,
+                    invoice_number: None,
+                    acquisition_date: None,
+                    warranty_expires_at: None,
+                    notes: None,
+                    physical_condition: Some(PhysicalCondition::New),
+                    initial_serial_numbers: None,
+                    custom_label_pattern: None,
+                    container_id: None,
+                    distribute_into_cases: None,
+                },
+            )
+            .await
+            .unwrap();
+        let unit_b = store
+            .inventory
+            .list_units(
+                &tenant_b,
+                &EquipmentUnitFilter {
+                    batch_id: Some(batch_b.id.clone()),
+                    limit: Some(10),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap()
+            .pop()
+            .unwrap();
+
+        // 1. Rejeita lista vazia
+        assert!(matches!(
+            services
+                .record_label_print_log(
+                    &sess_a,
+                    &RecordLabelPrintLogInput {
+                        template_id: None,
+                        unit_ids: vec![],
+                        batch_id: None,
+                        reprint_of: None,
+                        total_printed: 1,
+                    },
+                )
+                .await,
+            Err(CoreError::Validation(_))
+        ));
+
+        // 2. Rejeita unit_ids.len() != total_printed
+        assert!(matches!(
+            services
+                .record_label_print_log(
+                    &sess_a,
+                    &RecordLabelPrintLogInput {
+                        template_id: None,
+                        unit_ids: vec![units_a[0].id.clone()],
+                        batch_id: None,
+                        reprint_of: None,
+                        total_printed: 2,
+                    },
+                )
+                .await,
+            Err(CoreError::Validation(_))
+        ));
+
+        // 3. Rejeita duplicatas
+        assert!(matches!(
+            services
+                .record_label_print_log(
+                    &sess_a,
+                    &RecordLabelPrintLogInput {
+                        template_id: None,
+                        unit_ids: vec![units_a[0].id.clone(), units_a[0].id.clone()],
+                        batch_id: None,
+                        reprint_of: None,
+                        total_printed: 2,
+                    },
+                )
+                .await,
+            Err(CoreError::Validation(_))
+        ));
+
+        // 4. Rejeita ID inexistente
+        assert!(matches!(
+            services
+                .record_label_print_log(
+                    &sess_a,
+                    &RecordLabelPrintLogInput {
+                        template_id: None,
+                        unit_ids: vec![units_a[0].id.clone(), "nao-existe-123".into()],
+                        batch_id: None,
+                        reprint_of: None,
+                        total_printed: 2,
+                    },
+                )
+                .await,
+            Err(CoreError::Validation(_))
+        ));
+
+        // 5. Rejeita ID pertencente a outro tenant (isolamento multi-tenant)
+        assert!(matches!(
+            services
+                .record_label_print_log(
+                    &sess_a,
+                    &RecordLabelPrintLogInput {
+                        template_id: None,
+                        unit_ids: vec![units_a[0].id.clone(), unit_b.id.clone()],
+                        batch_id: None,
+                        reprint_of: None,
+                        total_printed: 2,
+                    },
+                )
+                .await,
+            Err(CoreError::Validation(_))
+        ));
+
+        // 6. Aceita IDs válidos, únicos e do mesmo tenant com total_printed == len
+        let ok_log = services
+            .record_label_print_log(
+                &sess_a,
+                &RecordLabelPrintLogInput {
+                    template_id: None,
+                    unit_ids: vec![units_a[0].id.clone(), units_a[1].id.clone()],
+                    batch_id: Some(batch_a.id.clone()),
+                    reprint_of: None,
+                    total_printed: 2,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(ok_log.total_printed, 2);
+        let parsed: Vec<String> = serde_json::from_str(&ok_log.unit_ids_json).unwrap();
+        assert_eq!(parsed, vec![units_a[0].id.clone(), units_a[1].id.clone()]);
+    }
 }

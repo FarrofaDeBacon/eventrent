@@ -519,6 +519,11 @@ pub trait InventoryStore: Send + Sync {
     ) -> Result<EquipmentUnitListPage>;
     async fn next_patrimony_tag(&self, tenant_id: &str) -> Result<String>;
     async fn count_unit_movements(&self, tenant_id: &str, unit_id: &str) -> Result<i64>;
+    async fn count_existing_units_by_ids(
+        &self,
+        tenant_id: &str,
+        unit_ids: &[String],
+    ) -> Result<i64>;
     async fn delete_unit(&self, tenant_id: &str, id: &str) -> Result<()>;
 
     // Estoque & Saldos (Stock & Balances)

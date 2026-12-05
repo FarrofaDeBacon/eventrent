@@ -3056,9 +3056,9 @@ impl CoreServices {
         input: &RecordLabelPrintLogInput,
     ) -> Result<LabelPrintLog> {
         self.check_session_and_permission(session, PERM_INVENTORY_MANAGE)?;
-        if input.unit_ids.len() > MAX_PRINT_LOG_UNIT_IDS {
+        if input.unit_ids.is_empty() || input.unit_ids.len() > MAX_PRINT_LOG_UNIT_IDS {
             return Err(CoreError::Validation(format!(
-                "Um registro de impressão pode conter no máximo {MAX_PRINT_LOG_UNIT_IDS} unidades (recebido: {}).",
+                "Um registro de impressão deve conter entre 1 e {MAX_PRINT_LOG_UNIT_IDS} unidades (recebido: {}).",
                 input.unit_ids.len()
             )));
         }
@@ -3067,6 +3067,16 @@ impl CoreServices {
                 "A contagem de etiquetas impressas deve estar entre 1 e {MAX_PRINT_LOG_UNIT_IDS}."
             )));
         }
+        if input.unit_ids.len() as i64 != input.total_printed {
+            return Err(CoreError::Validation(format!(
+                "A quantidade de unit_ids ({}) deve ser exatamente igual a total_printed ({}).",
+                input.unit_ids.len(),
+                input.total_printed
+            )));
+        }
+
+        let mut clean_unit_ids = Vec::with_capacity(input.unit_ids.len());
+        let mut seen = std::collections::HashSet::with_capacity(input.unit_ids.len());
         for uid in &input.unit_ids {
             let trimmed = uid.trim();
             if trimmed.is_empty() || trimmed.len() > 128 {
@@ -3075,6 +3085,24 @@ impl CoreServices {
                 ));
             }
             crate::domain::validation::ensure_no_control_or_invisible_chars("unit_id", trimmed)?;
+            if !seen.insert(trimmed.to_string()) {
+                return Err(CoreError::Validation(format!(
+                    "Lista de unit_ids contém identificador duplicado ('{trimmed}')."
+                )));
+            }
+            clean_unit_ids.push(trimmed.to_string());
+        }
+
+        let existing_count = self
+            .stores
+            .inventory
+            .count_existing_units_by_ids(&session.tenant_id, &clean_unit_ids)
+            .await?;
+        if existing_count != clean_unit_ids.len() as i64 {
+            return Err(CoreError::Validation(format!(
+                "Nem todos os unit_ids informados existem na empresa atual (encontrados {existing_count} de {}).",
+                clean_unit_ids.len()
+            )));
         }
 
         if let Some(ref reprint_id) = input.reprint_of {
@@ -3090,7 +3118,7 @@ impl CoreServices {
             }
         }
 
-        let unit_ids_json = serde_json::to_string(&input.unit_ids).map_err(|e| {
+        let unit_ids_json = serde_json::to_string(&clean_unit_ids).map_err(|e| {
             CoreError::Validation(format!("Falha ao serializar unit_ids_json: {e}"))
         })?;
 

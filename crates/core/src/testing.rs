@@ -3337,6 +3337,13 @@ mod unit_tests {
             ) -> crate::error::Result<Vec<crate::domain::LabelPrintLog>> {
                 unreachable!()
             }
+            async fn count_existing_units_by_ids(
+                &self,
+                _: &str,
+                _: &[String],
+            ) -> crate::error::Result<i64> {
+                unreachable!()
+            }
         }
 
         let dummy = Arc::new(DummyStore);

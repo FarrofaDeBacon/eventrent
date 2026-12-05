@@ -1549,6 +1549,31 @@ impl InventoryStore for SqliteStore {
     // 8. LABEL PRINT LOGS
     // ==========================================
 
+    async fn count_existing_units_by_ids(
+        &self,
+        tenant_id: &str,
+        unit_ids: &[String],
+    ) -> Result<i64> {
+        if unit_ids.is_empty() {
+            return Ok(0);
+        }
+        let mut qb = QueryBuilder::<Sqlite>::new(
+            "SELECT COUNT(*) AS cnt FROM equipment_unit WHERE tenant_id = ",
+        );
+        qb.push_bind(tenant_id);
+        qb.push(" AND deleted_at IS NULL AND id IN (");
+        {
+            let mut separated = qb.separated(", ");
+            for uid in unit_ids {
+                separated.push_bind(uid);
+            }
+        }
+        qb.push(")");
+
+        let row = self.fetch_one(qb.build()).await?;
+        Ok(row.get("cnt"))
+    }
+
     async fn record_label_print_log(&self, log: &LabelPrintLog) -> Result<()> {
         let query = sqlx::query(
             r#"
