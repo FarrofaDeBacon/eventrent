@@ -1,0 +1,25 @@
+{
+  "command": "get_label_payloads",
+  "is_public": false,
+  "has_return_value": true,
+  "sample_output": [
+    {
+      "category_name": "Iluminação",
+      "company_logo_url": null,
+      "company_name": "EventRent Audiovisual",
+      "entity_id": "018f0000-0000-7000-8000-000000000090",
+      "kind": "unit",
+      "model_name": "Par LED 18x12W RGBWA+UV",
+      "patrimony_tag": "PLI-0001",
+      "qr_text": "ER1:PLI-0001",
+      "serial_number": "SN-2026-0001"
+    }
+  ],
+  "sample_errors": {
+    "Conflict": "Conflito de registro: Já existe um registro com os dados informados.",
+    "Forbidden": "Permissão negada: requer 'recurso:acao'",
+    "NotFound": "Registro não encontrado: O identificador solicitado não existe.",
+    "Unauthorized": "Não autenticado: Sessão ausente, inválida ou expirada.",
+    "Validation": "Erro de validação: Dados de entrada inválidos para a operação."
+  }
+}

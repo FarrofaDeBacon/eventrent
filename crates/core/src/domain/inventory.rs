@@ -201,14 +201,27 @@ pub fn calculate_stock_balance_effect(
         StockMovementType::TransferOut => {
             if has_from_wh {
                 effect.from_on_hand_delta = -qty;
+                if prev_status == Some(UnitStatus::Maintenance) {
+                    effect.from_maintenance_delta = -qty;
+                }
             }
             if has_to_wh {
                 effect.to_on_hand_delta = qty;
+                let is_maint_in_dest = new_status == Some(UnitStatus::Maintenance)
+                    || (new_status.is_none() && prev_status == Some(UnitStatus::Maintenance));
+                if is_maint_in_dest {
+                    effect.to_maintenance_delta = qty;
+                }
             }
         }
         StockMovementType::TransferIn => {
             if has_to_wh {
                 effect.to_on_hand_delta = qty;
+                let is_maint_in_dest = new_status == Some(UnitStatus::Maintenance)
+                    || (new_status.is_none() && prev_status == Some(UnitStatus::Maintenance));
+                if is_maint_in_dest {
+                    effect.to_maintenance_delta = qty;
+                }
             }
         }
         StockMovementType::LossOut | StockMovementType::DecommissionOut => {
@@ -327,6 +340,8 @@ pub struct EquipmentUnit {
     pub return_by: Option<String>,
     pub usage_hours: i64,
     pub location_note: Option<String>,
+    pub batch_id: Option<String>,
+    pub container_id: Option<String>,
     pub active: bool,
     pub created_at: String,
     pub updated_at: String,
@@ -409,6 +424,8 @@ pub struct CreateEquipmentUnitInput {
     pub return_by: Option<String>,
     pub usage_hours: Option<i64>,
     pub location_note: Option<String>,
+    pub batch_id: Option<String>,
+    pub container_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -428,6 +445,7 @@ pub struct UpdateEquipmentUnitInput {
     pub return_by: Option<String>,
     pub usage_hours: Option<i64>,
     pub location_note: Option<String>,
+    pub container_id: Option<String>,
     pub active: Option<bool>,
     pub status_change_reason: Option<String>,
 }
@@ -441,15 +459,10 @@ pub struct DecommissionEquipmentUnitInput {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct RecordStockMovementInput {
     pub equipment_model_id: String,
-    pub equipment_unit_id: Option<String>,
     pub from_warehouse_id: Option<String>,
     pub to_warehouse_id: Option<String>,
     pub movement_type: StockMovementType,
     pub quantity: i64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub previous_unit_status: Option<UnitStatus>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub new_unit_status: Option<UnitStatus>,
     pub reason: String,
     pub reference_id: Option<String>,
 }
@@ -463,6 +476,8 @@ pub struct EquipmentUnitFilter {
     pub cursor: Option<String>,
     pub limit: Option<usize>,
     pub active_only: Option<bool>,
+    pub batch_id: Option<String>,
+    pub container_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -587,6 +602,12 @@ pub fn validate_status_transition(
     if current == UnitStatus::Decommissioned {
         return Err(CoreError::Conflict(
             "Unidade baixada (decommissioned) é terminal e não pode ter seu status alterado."
+                .to_string(),
+        ));
+    }
+    if current == UnitStatus::Lost && next != UnitStatus::Available {
+        return Err(CoreError::Validation(
+            "Unidade com status 'lost' só permite transição para 'available' (recuperação)."
                 .to_string(),
         ));
     }
@@ -1014,6 +1035,15 @@ mod tests {
             Some("Achado")
         )
         .is_ok());
+
+        // Lost para qualquer outro status diferente de Available é proibido
+        assert!(
+            validate_status_transition(UnitStatus::Lost, UnitStatus::Maintenance, None).is_err()
+        );
+        assert!(validate_status_transition(UnitStatus::Lost, UnitStatus::Damaged, None).is_err());
+        assert!(
+            validate_status_transition(UnitStatus::Lost, UnitStatus::Decommissioned, None).is_err()
+        );
     }
 
     #[test]

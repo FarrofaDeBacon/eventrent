@@ -32,6 +32,7 @@
   import { Button } from "$lib/ui/button";
   import { Dialog } from "$lib/ui/dialog";
   import { Input } from "$lib/ui/input";
+  import InventoryNav from "$lib/components/inventory-nav.svelte";
 
   const repo = getInventoryRepository();
   const catalogRepo = getCatalogRepository();
@@ -465,6 +466,9 @@
       {/if}
     </div>
   </div>
+
+  <!-- Navegação de Submódulos -->
+  <InventoryNav />
 
   <!-- Abas de Navegação -->
   <div

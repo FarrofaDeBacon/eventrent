@@ -1,5 +1,6 @@
 use crate::domain::catalog::*;
 use crate::domain::inventory::*;
+use crate::domain::labels::*;
 use crate::domain::media::*;
 use crate::domain::{
     AuditLogEntry, Customer, CustomerAddress, CustomerContact, CustomerFilter, CustomerPage,
@@ -518,6 +519,11 @@ pub trait InventoryStore: Send + Sync {
     ) -> Result<EquipmentUnitListPage>;
     async fn next_patrimony_tag(&self, tenant_id: &str) -> Result<String>;
     async fn count_unit_movements(&self, tenant_id: &str, unit_id: &str) -> Result<i64>;
+    async fn count_existing_units_by_ids(
+        &self,
+        tenant_id: &str,
+        unit_ids: &[String],
+    ) -> Result<i64>;
     async fn delete_unit(&self, tenant_id: &str, id: &str) -> Result<()>;
 
     // Estoque & Saldos (Stock & Balances)
@@ -543,6 +549,93 @@ pub trait InventoryStore: Send + Sync {
         tenant_id: &str,
         filter: &StockMovementFilter,
     ) -> Result<Vec<StockMovement>>;
+
+    // Contadores Patrimoniais (Patrimony Counters)
+    async fn reserve_patrimony_block(
+        &self,
+        tenant_id: &str,
+        counter_key: &str,
+        count: i64,
+    ) -> Result<(i64, i64)>;
+    async fn peek_patrimony_counter(&self, tenant_id: &str, counter_key: &str) -> Result<i64>;
+
+    // Lotes (Unit Batches)
+    async fn create_unit_batch(&self, batch: &UnitBatch) -> Result<()>;
+    async fn find_unit_batch_by_id(&self, tenant_id: &str, id: &str) -> Result<Option<UnitBatch>>;
+    async fn find_unit_batch_by_request_id(
+        &self,
+        tenant_id: &str,
+        request_id: &str,
+    ) -> Result<Option<UnitBatch>>;
+    async fn list_unit_batches(
+        &self,
+        tenant_id: &str,
+        filter: &UnitBatchFilter,
+    ) -> Result<Vec<UnitBatchDetails>>;
+
+    // Contêineres (Equipment Containers)
+    async fn create_container(&self, container: &EquipmentContainer) -> Result<()>;
+    async fn update_container(&self, container: &EquipmentContainer) -> Result<()>;
+    async fn delete_container(&self, tenant_id: &str, id: &str) -> Result<()>;
+    async fn find_container_by_id(
+        &self,
+        tenant_id: &str,
+        id: &str,
+    ) -> Result<Option<EquipmentContainer>>;
+    async fn find_container_by_code(
+        &self,
+        tenant_id: &str,
+        code: &str,
+    ) -> Result<Option<EquipmentContainer>>;
+    async fn list_containers(
+        &self,
+        tenant_id: &str,
+        warehouse_id: Option<&str>,
+    ) -> Result<Vec<EquipmentContainerWithCount>>;
+    async fn count_container_units(&self, tenant_id: &str, container_id: &str) -> Result<i64>;
+    async fn list_container_units(
+        &self,
+        tenant_id: &str,
+        container_id: &str,
+    ) -> Result<Vec<EquipmentUnit>>;
+    async fn set_unit_container(
+        &self,
+        tenant_id: &str,
+        unit_id: &str,
+        container_id: Option<&str>,
+    ) -> Result<()>;
+    async fn transfer_container_and_units(
+        &self,
+        tenant_id: &str,
+        container_id: &str,
+        to_warehouse_id: &str,
+        movements: &[StockMovement],
+    ) -> Result<()>;
+
+    // Modelos de Etiquetas (Label Templates)
+    async fn create_label_template(&self, template: &LabelTemplate) -> Result<()>;
+    async fn update_label_template(&self, template: &LabelTemplate) -> Result<()>;
+    async fn delete_label_template(&self, tenant_id: &str, id: &str) -> Result<()>;
+    async fn find_label_template_by_id(
+        &self,
+        tenant_id: &str,
+        id: &str,
+    ) -> Result<Option<LabelTemplate>>;
+    async fn get_default_label_template(&self, tenant_id: &str) -> Result<Option<LabelTemplate>>;
+    async fn list_label_templates(&self, tenant_id: &str) -> Result<Vec<LabelTemplate>>;
+
+    // Logs de Impressão (Label Print Logs)
+    async fn record_label_print_log(&self, log: &LabelPrintLog) -> Result<()>;
+    async fn find_label_print_log_by_id(
+        &self,
+        tenant_id: &str,
+        id: &str,
+    ) -> Result<Option<LabelPrintLog>>;
+    async fn list_label_print_logs(
+        &self,
+        tenant_id: &str,
+        limit: usize,
+    ) -> Result<Vec<LabelPrintLog>>;
 }
 
 #[derive(Default)]

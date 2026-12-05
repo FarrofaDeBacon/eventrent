@@ -1176,6 +1176,8 @@ async fn test_inventory_permissions_enforced_at_core_level_and_financial_masking
                 description: None,
                 sort_order: 1,
                 active: true,
+                label_code: None,
+                label_pattern: None,
             },
         )
         .await
@@ -1205,6 +1207,8 @@ async fn test_inventory_permissions_enforced_at_core_level_and_financial_masking
         cost_price_cents: Some(85000),
         active: true,
         attribute_values: vec![],
+        label_code: None,
+        label_pattern: None,
     };
 
     let model = app_state
@@ -1229,6 +1233,8 @@ async fn test_inventory_permissions_enforced_at_core_level_and_financial_masking
         return_by: None,
         usage_hours: None,
         location_note: None,
+        batch_id: None,
+        container_id: None,
     };
 
     assert!(
@@ -1276,6 +1282,7 @@ async fn test_inventory_permissions_enforced_at_core_level_and_financial_masking
         location_note: None,
         active: None,
         status_change_reason: Some("Manutenção preventiva".to_string()),
+        container_id: None,
     };
     assert!(
         matches!(
@@ -1305,15 +1312,12 @@ async fn test_inventory_permissions_enforced_at_core_level_and_financial_masking
 
     let mov_inp = eventrent_core::domain::inventory::RecordStockMovementInput {
         equipment_model_id: model.model.id.clone(),
-        equipment_unit_id: Some(unit.id.clone()),
         from_warehouse_id: Some(wh_created.id.clone()),
         to_warehouse_id: None,
         movement_type: eventrent_core::domain::inventory::StockMovementType::LossOut,
         quantity: 1,
         reason: "Perda declarada por técnico".to_string(),
         reference_id: None,
-        previous_unit_status: None,
-        new_unit_status: None,
     };
     assert!(
         matches!(
@@ -1422,6 +1426,8 @@ async fn test_inventory_audit_log_transactional_and_financial_free() {
                 description: None,
                 active: true,
                 sort_order: 0,
+                label_code: None,
+                label_pattern: None,
             },
         )
         .await
@@ -1455,6 +1461,8 @@ async fn test_inventory_audit_log_transactional_and_financial_free() {
                 cost_price_cents: Some(50000),
                 active: true,
                 attribute_values: vec![],
+                label_code: None,
+                label_pattern: None,
             },
         )
         .await
@@ -1599,6 +1607,8 @@ async fn test_inventory_audit_log_transactional_and_financial_free() {
                 return_by: None,
                 usage_hours: None,
                 location_note: None,
+                batch_id: None,
+                container_id: None,
             },
         )
         .await
@@ -1630,6 +1640,7 @@ async fn test_inventory_audit_log_transactional_and_financial_free() {
                 location_note: None,
                 active: None,
                 status_change_reason: Some("Manutenção preventiva regular".to_string()),
+                container_id: None,
             },
         )
         .await
@@ -1673,6 +1684,8 @@ async fn test_inventory_audit_log_transactional_and_financial_free() {
                 return_by: None,
                 usage_hours: None,
                 location_note: None,
+                batch_id: None,
+                container_id: None,
             },
         )
         .await
@@ -1713,6 +1726,8 @@ async fn test_inventory_audit_log_transactional_and_financial_free() {
                 cost_price_cents: Some(2500),
                 active: true,
                 attribute_values: vec![],
+                label_code: None,
+                label_pattern: None,
             },
         )
         .await
@@ -1720,15 +1735,12 @@ async fn test_inventory_audit_log_transactional_and_financial_free() {
 
     let mov_input = eventrent_core::domain::inventory::RecordStockMovementInput {
         equipment_model_id: bulk_model.model.id.clone(),
-        equipment_unit_id: None,
         from_warehouse_id: None,
         to_warehouse_id: Some(wh_b.id.clone()),
         movement_type: eventrent_core::domain::inventory::StockMovementType::PurchaseIn,
         quantity: 5,
         reason: "Entrada avulsa para auditoria".to_string(),
         reference_id: None,
-        previous_unit_status: None,
-        new_unit_status: None,
     };
     app_state
         .services
@@ -1865,6 +1877,8 @@ async fn test_inventory_balance_ledger_unit_count_reconciliation_and_all_state_p
                 description: None,
                 active: true,
                 sort_order: 1,
+                label_code: None,
+                label_pattern: None,
             },
         )
         .await
@@ -1898,6 +1912,8 @@ async fn test_inventory_balance_ledger_unit_count_reconciliation_and_all_state_p
                 replacement_value_cents: Some(550000),
                 active: true,
                 attribute_values: vec![],
+                label_code: None,
+                label_pattern: None,
             },
         )
         .await
@@ -1930,6 +1946,8 @@ async fn test_inventory_balance_ledger_unit_count_reconciliation_and_all_state_p
                     return_by: None,
                     usage_hours: None,
                     location_note: None,
+                    batch_id: None,
+                    container_id: None,
                 },
             )
             .await
@@ -1962,6 +1980,7 @@ async fn test_inventory_balance_ledger_unit_count_reconciliation_and_all_state_p
                     invoice_number: None,
                     active: None,
                     status_change_reason: None,
+                    container_id: None,
                 },
             )
             .await
@@ -1996,6 +2015,7 @@ async fn test_inventory_balance_ledger_unit_count_reconciliation_and_all_state_p
                     invoice_number: None,
                     active: None,
                     status_change_reason: Some("Manutenção preventiva".to_string()),
+                    container_id: None,
                 },
             )
             .await
@@ -2033,6 +2053,7 @@ async fn test_inventory_balance_ledger_unit_count_reconciliation_and_all_state_p
                     invoice_number: None,
                     active: None,
                     status_change_reason: Some("Retorno de manutenção".to_string()),
+                    container_id: None,
                 },
             )
             .await
@@ -2074,6 +2095,7 @@ async fn test_inventory_balance_ledger_unit_count_reconciliation_and_all_state_p
                     invoice_number: None,
                     active: None,
                     status_change_reason: Some("Avaria constatada".to_string()),
+                    container_id: None,
                 },
             )
             .await
@@ -2111,6 +2133,7 @@ async fn test_inventory_balance_ledger_unit_count_reconciliation_and_all_state_p
                     invoice_number: None,
                     active: None,
                     status_change_reason: Some("Envio de avariado para conserto".to_string()),
+                    container_id: None,
                 },
             )
             .await
@@ -2152,6 +2175,7 @@ async fn test_inventory_balance_ledger_unit_count_reconciliation_and_all_state_p
                     invoice_number: None,
                     active: None,
                     status_change_reason: Some("Extravio declarado".to_string()),
+                    container_id: None,
                 },
             )
             .await
@@ -2190,6 +2214,7 @@ async fn test_inventory_balance_ledger_unit_count_reconciliation_and_all_state_p
                     invoice_number: None,
                     active: None,
                     status_change_reason: Some("Unidade localizada e recuperada".to_string()),
+                    container_id: None,
                 },
             )
             .await
@@ -2260,6 +2285,7 @@ async fn test_inventory_balance_ledger_unit_count_reconciliation_and_all_state_p
                     invoice_number: None,
                     active: None,
                     status_change_reason: Some("Dano durante evento".to_string()),
+                    container_id: None,
                 },
             )
             .await
@@ -2297,6 +2323,7 @@ async fn test_inventory_balance_ledger_unit_count_reconciliation_and_all_state_p
                     invoice_number: None,
                     active: None,
                     status_change_reason: Some("Item avariado foi perdido em trânsito".to_string()),
+                    container_id: None,
                 },
             )
             .await
@@ -2344,6 +2371,7 @@ async fn test_inventory_balance_ledger_unit_count_reconciliation_and_all_state_p
                     invoice_number: None,
                     active: None,
                     status_change_reason: Some("Dano estrutural grave".to_string()),
+                    container_id: None,
                 },
             )
             .await
@@ -2407,6 +2435,7 @@ async fn test_inventory_balance_ledger_unit_count_reconciliation_and_all_state_p
                     status_change_reason: Some(
                         "Extraviado durante envio para assistência técnica".to_string(),
                     ),
+                    container_id: None,
                 },
             )
             .await
@@ -2454,6 +2483,7 @@ async fn test_inventory_balance_ledger_unit_count_reconciliation_and_all_state_p
                     invoice_number: None,
                     active: None,
                     status_change_reason: Some("Envio para laudo técnico de descarte".to_string()),
+                    container_id: None,
                 },
             )
             .await
@@ -2569,6 +2599,8 @@ async fn test_inventory_balance_ledger_unit_count_reconciliation_and_all_state_p
                     active_only: Some(true),
                     limit: Some(500),
                     cursor: None,
+                    batch_id: None,
+                    container_id: None,
                 },
             )
             .await
@@ -2636,6 +2668,8 @@ async fn test_inventory_balance_ledger_unit_count_reconciliation_and_all_state_p
                 replacement_value_cents: Some(5000),
                 active: true,
                 attribute_values: vec![],
+                label_code: None,
+                label_pattern: None,
             },
         )
         .await
@@ -2648,15 +2682,12 @@ async fn test_inventory_balance_ledger_unit_count_reconciliation_and_all_state_p
             &owner_session,
             &eventrent_core::domain::inventory::RecordStockMovementInput {
                 equipment_model_id: bulk_model.model.id.clone(),
-                equipment_unit_id: None,
                 from_warehouse_id: None,
                 to_warehouse_id: Some(wh_matriz.id.clone()),
                 movement_type: eventrent_core::domain::inventory::StockMovementType::PurchaseIn,
                 quantity: 100,
                 reason: "Compra inicial de cabos DMX".to_string(),
                 reference_id: None,
-                previous_unit_status: None,
-                new_unit_status: None,
             },
         )
         .await
@@ -2669,15 +2700,12 @@ async fn test_inventory_balance_ledger_unit_count_reconciliation_and_all_state_p
             &owner_session,
             &eventrent_core::domain::inventory::RecordStockMovementInput {
                 equipment_model_id: bulk_model.model.id.clone(),
-                equipment_unit_id: None,
                 from_warehouse_id: Some(wh_matriz.id.clone()),
                 to_warehouse_id: Some(wh_filial.id.clone()),
                 movement_type: eventrent_core::domain::inventory::StockMovementType::TransferOut,
                 quantity: 35,
                 reason: "Transferência de lote para filial".to_string(),
                 reference_id: None,
-                previous_unit_status: None,
-                new_unit_status: None,
             },
         )
         .await
@@ -2690,15 +2718,12 @@ async fn test_inventory_balance_ledger_unit_count_reconciliation_and_all_state_p
             &owner_session,
             &eventrent_core::domain::inventory::RecordStockMovementInput {
                 equipment_model_id: bulk_model.model.id.clone(),
-                equipment_unit_id: None,
                 from_warehouse_id: None,
                 to_warehouse_id: Some(wh_filial.id.clone()),
                 movement_type: eventrent_core::domain::inventory::StockMovementType::AdjustmentIn,
                 quantity: 10,
                 reason: "Ajuste de contagem periódica na filial".to_string(),
                 reference_id: None,
-                previous_unit_status: None,
-                new_unit_status: None,
             },
         )
         .await
@@ -2711,15 +2736,12 @@ async fn test_inventory_balance_ledger_unit_count_reconciliation_and_all_state_p
             &owner_session,
             &eventrent_core::domain::inventory::RecordStockMovementInput {
                 equipment_model_id: bulk_model.model.id.clone(),
-                equipment_unit_id: None,
                 from_warehouse_id: Some(wh_matriz.id.clone()),
                 to_warehouse_id: None,
                 movement_type: eventrent_core::domain::inventory::StockMovementType::LossOut,
                 quantity: 5,
                 reason: "Cabos rompidos descartados".to_string(),
                 reference_id: None,
-                previous_unit_status: None,
-                new_unit_status: None,
             },
         )
         .await
@@ -2813,6 +2835,8 @@ async fn test_inventory_negative_balance_prevention_zero_balance_and_excess_tran
                 description: None,
                 active: true,
                 sort_order: 1,
+                label_code: None,
+                label_pattern: None,
             },
         )
         .await
@@ -2846,6 +2870,8 @@ async fn test_inventory_negative_balance_prevention_zero_balance_and_excess_tran
                 replacement_value_cents: Some(8000),
                 active: true,
                 attribute_values: vec![],
+                label_code: None,
+                label_pattern: None,
             },
         )
         .await
@@ -2858,15 +2884,12 @@ async fn test_inventory_negative_balance_prevention_zero_balance_and_excess_tran
             &owner_session,
             &eventrent_core::domain::inventory::RecordStockMovementInput {
                 equipment_model_id: model.model.id.clone(),
-                equipment_unit_id: None,
                 from_warehouse_id: Some(wh.id.clone()),
                 to_warehouse_id: None,
                 movement_type: eventrent_core::domain::inventory::StockMovementType::LossOut,
                 quantity: 1,
                 reason: "Tentativa de perda com saldo zero".to_string(),
                 reference_id: None,
-                previous_unit_status: None,
-                new_unit_status: None,
             },
         )
         .await
@@ -2885,15 +2908,12 @@ async fn test_inventory_negative_balance_prevention_zero_balance_and_excess_tran
             &owner_session,
             &eventrent_core::domain::inventory::RecordStockMovementInput {
                 equipment_model_id: model.model.id.clone(),
-                equipment_unit_id: None,
                 from_warehouse_id: None,
                 to_warehouse_id: Some(wh.id.clone()),
                 movement_type: eventrent_core::domain::inventory::StockMovementType::PurchaseIn,
                 quantity: 5,
                 reason: "Entrada inicial de 5 cabos".to_string(),
                 reference_id: None,
-                previous_unit_status: None,
-                new_unit_status: None,
             },
         )
         .await
@@ -2925,15 +2945,12 @@ async fn test_inventory_negative_balance_prevention_zero_balance_and_excess_tran
             &owner_session,
             &eventrent_core::domain::inventory::RecordStockMovementInput {
                 equipment_model_id: model.model.id.clone(),
-                equipment_unit_id: None,
                 from_warehouse_id: Some(wh.id.clone()),
                 to_warehouse_id: Some(wh2.id.clone()),
                 movement_type: eventrent_core::domain::inventory::StockMovementType::TransferOut,
                 quantity: 10,
                 reason: "Tentativa de transferência acima do saldo disponível".to_string(),
                 reference_id: None,
-                previous_unit_status: None,
-                new_unit_status: None,
             },
         )
         .await
@@ -2979,6 +2996,8 @@ async fn test_inventory_negative_balance_concurrency_race_condition() {
                 description: None,
                 active: true,
                 sort_order: 1,
+                label_code: None,
+                label_pattern: None,
             },
         )
         .await
@@ -3012,6 +3031,8 @@ async fn test_inventory_negative_balance_concurrency_race_condition() {
                 replacement_value_cents: Some(80000),
                 active: true,
                 attribute_values: vec![],
+                label_code: None,
+                label_pattern: None,
             },
         )
         .await
@@ -3024,15 +3045,12 @@ async fn test_inventory_negative_balance_concurrency_race_condition() {
             &owner_session,
             &eventrent_core::domain::inventory::RecordStockMovementInput {
                 equipment_model_id: model.model.id.clone(),
-                equipment_unit_id: None,
                 from_warehouse_id: None,
                 to_warehouse_id: Some(wh.id.clone()),
                 movement_type: eventrent_core::domain::inventory::StockMovementType::PurchaseIn,
                 quantity: 1,
                 reason: "Entrada de 1 único item para teste de corrida".to_string(),
                 reference_id: None,
-                previous_unit_status: None,
-                new_unit_status: None,
             },
         )
         .await
@@ -3041,28 +3059,22 @@ async fn test_inventory_negative_balance_concurrency_race_condition() {
     // Duas saídas concorrentes do último item via tokio::join!
     let mov1 = eventrent_core::domain::inventory::RecordStockMovementInput {
         equipment_model_id: model.model.id.clone(),
-        equipment_unit_id: None,
         from_warehouse_id: Some(wh.id.clone()),
         to_warehouse_id: None,
         movement_type: eventrent_core::domain::inventory::StockMovementType::LossOut,
         quantity: 1,
         reason: "Saída concorrente 1".to_string(),
         reference_id: None,
-        previous_unit_status: None,
-        new_unit_status: None,
     };
 
     let mov2 = eventrent_core::domain::inventory::RecordStockMovementInput {
         equipment_model_id: model.model.id.clone(),
-        equipment_unit_id: None,
         from_warehouse_id: Some(wh.id.clone()),
         to_warehouse_id: None,
         movement_type: eventrent_core::domain::inventory::StockMovementType::LossOut,
         quantity: 1,
         reason: "Saída concorrente 2".to_string(),
         reference_id: None,
-        previous_unit_status: None,
-        new_unit_status: None,
     };
 
     let (res1, res2) = tokio::join!(
@@ -3137,6 +3149,8 @@ async fn test_inventory_database_trigger_blocks_negative_balance_when_service_by
                 description: None,
                 active: true,
                 sort_order: 1,
+                label_code: None,
+                label_pattern: None,
             },
         )
         .await
@@ -3170,6 +3184,8 @@ async fn test_inventory_database_trigger_blocks_negative_balance_when_service_by
                 replacement_value_cents: Some(35000),
                 active: true,
                 attribute_values: vec![],
+                label_code: None,
+                label_pattern: None,
             },
         )
         .await
@@ -3361,6 +3377,8 @@ async fn test_inventory_financial_redaction_and_json_serialization_all_roles() {
                 description: None,
                 active: true,
                 sort_order: 1,
+                label_code: None,
+                label_pattern: None,
             },
         )
         .await
@@ -3395,6 +3413,8 @@ async fn test_inventory_financial_redaction_and_json_serialization_all_roles() {
                 replacement_value_cents: Some(450000),
                 active: true,
                 attribute_values: vec![],
+                label_code: None,
+                label_pattern: None,
             },
         )
         .await;
@@ -3435,6 +3455,8 @@ async fn test_inventory_financial_redaction_and_json_serialization_all_roles() {
                 replacement_value_cents: Some(450000),
                 active: true,
                 attribute_values: vec![],
+                label_code: None,
+                label_pattern: None,
             },
         )
         .await;
@@ -3475,6 +3497,8 @@ async fn test_inventory_financial_redaction_and_json_serialization_all_roles() {
                 replacement_value_cents: Some(450000),
                 active: true,
                 attribute_values: vec![],
+                label_code: None,
+                label_pattern: None,
             },
         )
         .await
@@ -3597,6 +3621,8 @@ async fn test_inventory_financial_redaction_and_json_serialization_all_roles() {
                 return_by: None,
                 usage_hours: None,
                 location_note: None,
+                batch_id: None,
+                container_id: None,
             },
         )
         .await;
@@ -3628,6 +3654,8 @@ async fn test_inventory_financial_redaction_and_json_serialization_all_roles() {
                 return_by: None,
                 usage_hours: None,
                 location_note: None,
+                batch_id: None,
+                container_id: None,
             },
         )
         .await;
@@ -3659,6 +3687,8 @@ async fn test_inventory_financial_redaction_and_json_serialization_all_roles() {
                 return_by: None,
                 usage_hours: None,
                 location_note: None,
+                batch_id: None,
+                container_id: None,
             },
         )
         .await
@@ -3694,6 +3724,7 @@ async fn test_inventory_financial_redaction_and_json_serialization_all_roles() {
                 invoice_number: None,
                 active: None,
                 status_change_reason: None,
+                container_id: None,
             },
         )
         .await;
@@ -3751,6 +3782,8 @@ async fn test_inventory_financial_redaction_and_json_serialization_all_roles() {
         active_only: Some(true),
         limit: Some(10),
         cursor: None,
+        batch_id: None,
+        container_id: None,
     };
 
     let list_unit_owner = app_state
@@ -3884,6 +3917,7 @@ async fn test_inventory_financial_redaction_and_json_serialization_all_roles() {
                 location_note: None,
                 active: None,
                 status_change_reason: None,
+                container_id: None,
             },
         )
         .await;
@@ -3982,6 +4016,7 @@ async fn test_inventory_financial_redaction_and_json_serialization_all_roles() {
                 location_note: None,
                 active: None,
                 status_change_reason: None,
+                container_id: None,
             },
         )
         .await
@@ -4025,6 +4060,8 @@ async fn test_inventory_tuple_cursor_pagination_and_search_escape() {
                 description: None,
                 active: true,
                 sort_order: 1,
+                label_code: None,
+                label_pattern: None,
             },
         )
         .await
@@ -4058,6 +4095,8 @@ async fn test_inventory_tuple_cursor_pagination_and_search_escape() {
                 replacement_value_cents: Some(250000),
                 active: true,
                 attribute_values: vec![],
+                label_code: None,
+                label_pattern: None,
             },
         )
         .await
@@ -4095,6 +4134,8 @@ async fn test_inventory_tuple_cursor_pagination_and_search_escape() {
                     return_by: None,
                     usage_hours: None,
                     location_note: None,
+                    batch_id: None,
+                    container_id: None,
                 },
             )
             .await
@@ -4120,6 +4161,8 @@ async fn test_inventory_tuple_cursor_pagination_and_search_escape() {
                     active_only: Some(true),
                     limit: Some(5),
                     cursor: cursor.clone(),
+                    batch_id: None,
+                    container_id: None,
                 },
             )
             .await
@@ -4164,6 +4207,8 @@ async fn test_inventory_tuple_cursor_pagination_and_search_escape() {
                 active_only: Some(true),
                 limit: Some(50),
                 cursor: None,
+                batch_id: None,
+                container_id: None,
             },
         )
         .await
@@ -4188,6 +4233,8 @@ async fn test_inventory_tuple_cursor_pagination_and_search_escape() {
                 active_only: Some(true),
                 limit: Some(50),
                 cursor: None,
+                batch_id: None,
+                container_id: None,
             },
         )
         .await
@@ -4213,6 +4260,8 @@ async fn test_inventory_tuple_cursor_pagination_and_search_escape() {
                 active_only: None,
                 limit: None,
                 cursor: None,
+                batch_id: None,
+                container_id: None,
             },
         )
         .await
@@ -4236,6 +4285,8 @@ async fn test_inventory_tuple_cursor_pagination_and_search_escape() {
                 active_only: None,
                 limit: None,
                 cursor: None,
+                batch_id: None,
+                container_id: None,
             },
         )
         .await
@@ -4258,6 +4309,8 @@ async fn test_inventory_tuple_cursor_pagination_and_search_escape() {
                 active_only: None,
                 limit: Some(501),
                 cursor: None,
+                batch_id: None,
+                container_id: None,
             },
         )
         .await
@@ -4441,6 +4494,8 @@ async fn test_inventory_default_warehouse_transactional_guarantees_and_block_rul
                 description: None,
                 active: true,
                 sort_order: 1,
+                label_code: None,
+                label_pattern: None,
             },
         )
         .await
@@ -4474,6 +4529,8 @@ async fn test_inventory_default_warehouse_transactional_guarantees_and_block_rul
                 replacement_value_cents: None,
                 active: true,
                 attribute_values: vec![],
+                label_code: None,
+                label_pattern: None,
             },
         )
         .await
@@ -4518,6 +4575,8 @@ async fn test_inventory_default_warehouse_transactional_guarantees_and_block_rul
                 return_by: None,
                 usage_hours: None,
                 location_note: None,
+                batch_id: None,
+                container_id: None,
             },
         )
         .await
@@ -4562,6 +4621,8 @@ async fn test_inventory_default_warehouse_transactional_guarantees_and_block_rul
                 replacement_value_cents: None,
                 active: true,
                 attribute_values: vec![],
+                label_code: None,
+                label_pattern: None,
             },
         )
         .await
@@ -4592,13 +4653,10 @@ async fn test_inventory_default_warehouse_transactional_guarantees_and_block_rul
             &owner_session,
             &eventrent_core::domain::inventory::RecordStockMovementInput {
                 equipment_model_id: model_bulk.model.id.clone(),
-                equipment_unit_id: None,
                 from_warehouse_id: None,
                 to_warehouse_id: Some(wh_d.id.clone()),
                 movement_type: eventrent_core::domain::inventory::StockMovementType::PurchaseIn,
                 quantity: 10,
-                previous_unit_status: None,
-                new_unit_status: None,
                 reason: "Entrada de estoque bulk".to_string(),
                 reference_id: None,
             },
@@ -4614,5 +4672,1191 @@ async fn test_inventory_default_warehouse_transactional_guarantees_and_block_rul
     assert!(
         matches!(del_d_err, eventrent_core::CoreError::Conflict(_)),
         "Excluir depósito com saldo de estoque deve retornar Conflict"
+    );
+}
+
+#[tokio::test]
+async fn test_inventory_task0_unit_lifecycle_restrictions_and_comprehensive_reconciliation() {
+    let (app_state, _guard, _tenant_id, owner_session, _db_path) = setup_real_app_state().await;
+
+    // 1. Depósitos
+    let wh1 = app_state
+        .services
+        .create_warehouse(
+            &owner_session,
+            &eventrent_core::domain::inventory::CreateWarehouseInput {
+                name: "Depósito Alfa".to_string(),
+                code: "ALF".to_string(),
+                description: None,
+                address_line1: None,
+                address_line2: None,
+                city: None,
+                state: None,
+                postal_code: None,
+                is_default: Some(true),
+            },
+        )
+        .await
+        .unwrap();
+
+    let wh2 = app_state
+        .services
+        .create_warehouse(
+            &owner_session,
+            &eventrent_core::domain::inventory::CreateWarehouseInput {
+                name: "Depósito Beta".to_string(),
+                code: "BET".to_string(),
+                description: None,
+                address_line1: None,
+                address_line2: None,
+                city: None,
+                state: None,
+                postal_code: None,
+                is_default: Some(false),
+            },
+        )
+        .await
+        .unwrap();
+
+    let cat = app_state
+        .services
+        .create_category(
+            &owner_session,
+            &eventrent_core::domain::catalog::CreateCategoryInput {
+                name: "Áudio Pro".to_string(),
+                parent_id: None,
+                description: None,
+                active: true,
+                sort_order: 1,
+                label_code: None,
+                label_pattern: None,
+            },
+        )
+        .await
+        .unwrap();
+
+    let model_serial = app_state
+        .services
+        .create_equipment_model(
+            &owner_session,
+            &eventrent_core::CreateEquipmentModelInput {
+                category_id: cat.id.clone(),
+                brand_id: None,
+                name: "Microfone Sem Fio Beta58".to_string(),
+                model_code: Some("BETA-58".to_string()),
+                sku: None,
+                ean: None,
+                ncm: None,
+                description: None,
+                control_mode: eventrent_core::ControlMode::Serialized,
+                weight_kg: None,
+                length_cm: None,
+                width_cm: None,
+                height_cm: None,
+                power_watts: None,
+                voltage: None,
+                amperage: None,
+                requires_case: false,
+                units_per_case: None,
+                daily_rate_cents: Some(5000),
+                cost_price_cents: Some(150000),
+                replacement_value_cents: Some(200000),
+                active: true,
+                attribute_values: vec![],
+                label_code: None,
+                label_pattern: None,
+            },
+        )
+        .await
+        .unwrap();
+
+    // 2. Criação de unidade 1 para teste de baixa (decommissioned é somente leitura)
+    let u1 = app_state
+        .services
+        .create_equipment_unit(
+            &owner_session,
+            &eventrent_core::domain::inventory::CreateEquipmentUnitInput {
+                equipment_model_id: model_serial.model.id.clone(),
+                warehouse_id: Some(wh1.id.clone()),
+                serial_number: Some("SN-U1".to_string()),
+                physical_condition: Some(
+                    eventrent_core::domain::inventory::PhysicalCondition::Good,
+                ),
+                notes: Some("Unidade 1".to_string()),
+                acquisition_date: None,
+                warranty_expires_at: None,
+                acquisition_cost_cents: None,
+                supplier_id: None,
+                invoice_number: None,
+                origin: None,
+                return_by: None,
+                usage_hours: None,
+                location_note: None,
+                batch_id: None,
+                container_id: None,
+            },
+        )
+        .await
+        .unwrap();
+
+    let u1_decom = app_state
+        .services
+        .decommission_equipment_unit(
+            &owner_session,
+            &u1.id,
+            &eventrent_core::domain::inventory::DecommissionEquipmentUnitInput {
+                expected_updated_at: u1.updated_at.clone(),
+                reason: "Quebra total irrecuperável".to_string(),
+            },
+        )
+        .await
+        .unwrap();
+
+    // Tentar atualizar qualquer dado de u1_decom DEVE falhar com Conflict
+    let update_decom_err = app_state
+        .services
+        .update_equipment_unit(
+            &owner_session,
+            &u1_decom.id,
+            &eventrent_core::domain::inventory::UpdateEquipmentUnitInput {
+                expected_updated_at: u1_decom.updated_at.clone(),
+                warehouse_id: Some(wh2.id.clone()),
+                serial_number: None,
+                status: None,
+                physical_condition: None,
+                notes: Some("Tentando alterar unidade baixada".to_string()),
+                acquisition_date: None,
+                warranty_expires_at: None,
+                acquisition_cost_cents: None,
+                supplier_id: None,
+                invoice_number: None,
+                origin: None,
+                return_by: None,
+                usage_hours: None,
+                location_note: None,
+                active: None,
+                status_change_reason: None,
+                container_id: None,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(update_decom_err, eventrent_core::CoreError::Conflict(_)),
+        "Qualquer update em unidade baixada deve retornar Conflict"
+    );
+
+    // 3. Criação de unidade 2 para teste de unidade perdida (lost)
+    let u2 = app_state
+        .services
+        .create_equipment_unit(
+            &owner_session,
+            &eventrent_core::domain::inventory::CreateEquipmentUnitInput {
+                equipment_model_id: model_serial.model.id.clone(),
+                warehouse_id: Some(wh1.id.clone()),
+                serial_number: Some("SN-U2".to_string()),
+                physical_condition: Some(
+                    eventrent_core::domain::inventory::PhysicalCondition::Good,
+                ),
+                notes: Some("Unidade 2".to_string()),
+                acquisition_date: None,
+                warranty_expires_at: None,
+                acquisition_cost_cents: None,
+                supplier_id: None,
+                invoice_number: None,
+                origin: None,
+                return_by: None,
+                usage_hours: None,
+                location_note: None,
+                batch_id: None,
+                container_id: None,
+            },
+        )
+        .await
+        .unwrap();
+
+    let u2_lost = app_state
+        .services
+        .update_equipment_unit(
+            &owner_session,
+            &u2.id,
+            &eventrent_core::domain::inventory::UpdateEquipmentUnitInput {
+                expected_updated_at: u2.updated_at.clone(),
+                warehouse_id: None,
+                serial_number: None,
+                status: Some(eventrent_core::domain::inventory::UnitStatus::Lost),
+                physical_condition: None,
+                notes: None,
+                acquisition_date: None,
+                warranty_expires_at: None,
+                acquisition_cost_cents: None,
+                supplier_id: None,
+                invoice_number: None,
+                origin: None,
+                return_by: None,
+                usage_hours: None,
+                location_note: None,
+                active: None,
+                status_change_reason: Some("Extraviado em evento".to_string()),
+                container_id: None,
+            },
+        )
+        .await
+        .unwrap();
+
+    // 3.1. Tentativa de mudar depósito de unidade lost DEVE FALHAR
+    let move_lost_err = app_state
+        .services
+        .update_equipment_unit(
+            &owner_session,
+            &u2_lost.id,
+            &eventrent_core::domain::inventory::UpdateEquipmentUnitInput {
+                expected_updated_at: u2_lost.updated_at.clone(),
+                warehouse_id: Some(wh2.id.clone()),
+                serial_number: None,
+                status: None,
+                physical_condition: None,
+                notes: None,
+                acquisition_date: None,
+                warranty_expires_at: None,
+                acquisition_cost_cents: None,
+                supplier_id: None,
+                invoice_number: None,
+                origin: None,
+                return_by: None,
+                usage_hours: None,
+                location_note: None,
+                active: None,
+                status_change_reason: None,
+                container_id: None,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(move_lost_err, eventrent_core::CoreError::Validation(_)),
+        "Mudar depósito de unidade perdida deve falhar com Validation"
+    );
+
+    // 3.2. Tentativa de mudar status de lost para Maintenance DEVE FALHAR
+    let lost_to_maint_err = app_state
+        .services
+        .update_equipment_unit(
+            &owner_session,
+            &u2_lost.id,
+            &eventrent_core::domain::inventory::UpdateEquipmentUnitInput {
+                expected_updated_at: u2_lost.updated_at.clone(),
+                warehouse_id: None,
+                serial_number: None,
+                status: Some(eventrent_core::domain::inventory::UnitStatus::Maintenance),
+                physical_condition: None,
+                notes: None,
+                acquisition_date: None,
+                warranty_expires_at: None,
+                acquisition_cost_cents: None,
+                supplier_id: None,
+                invoice_number: None,
+                origin: None,
+                return_by: None,
+                usage_hours: None,
+                location_note: None,
+                active: None,
+                status_change_reason: Some("Tentativa inválida".to_string()),
+                container_id: None,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(lost_to_maint_err, eventrent_core::CoreError::Validation(_)),
+        "Transição de lost para maintenance deve falhar"
+    );
+
+    // 3.3. Edição de observações enquanto lost: PERMITIDO
+    let u2_notes_updated = app_state
+        .services
+        .update_equipment_unit(
+            &owner_session,
+            &u2_lost.id,
+            &eventrent_core::domain::inventory::UpdateEquipmentUnitInput {
+                expected_updated_at: u2_lost.updated_at.clone(),
+                warehouse_id: None,
+                serial_number: None,
+                status: None,
+                physical_condition: None,
+                notes: Some("B.O. registrado na delegacia".to_string()),
+                acquisition_date: None,
+                warranty_expires_at: None,
+                acquisition_cost_cents: None,
+                supplier_id: None,
+                invoice_number: None,
+                origin: None,
+                return_by: None,
+                usage_hours: None,
+                location_note: None,
+                active: None,
+                status_change_reason: None,
+                container_id: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        u2_notes_updated.notes.as_deref(),
+        Some("B.O. registrado na delegacia")
+    );
+
+    // 3.4. Recuperação (lost -> available com justificativa): PERMITIDO
+    let u2_recovered = app_state
+        .services
+        .update_equipment_unit(
+            &owner_session,
+            &u2_notes_updated.id,
+            &eventrent_core::domain::inventory::UpdateEquipmentUnitInput {
+                expected_updated_at: u2_notes_updated.updated_at.clone(),
+                warehouse_id: None,
+                serial_number: None,
+                status: Some(eventrent_core::domain::inventory::UnitStatus::Available),
+                physical_condition: None,
+                notes: None,
+                acquisition_date: None,
+                warranty_expires_at: None,
+                acquisition_cost_cents: None,
+                supplier_id: None,
+                invoice_number: None,
+                origin: None,
+                return_by: None,
+                usage_hours: None,
+                location_note: None,
+                active: None,
+                status_change_reason: Some("Encontrado na caixa de retorno de cabos".to_string()),
+                container_id: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        u2_recovered.status,
+        eventrent_core::domain::inventory::UnitStatus::Available
+    );
+
+    // 4. Mudança de depósito permitida para available, maintenance e damaged
+    // 4.1. u2_recovered agora é available -> move para wh2
+    let u2_transferred = app_state
+        .services
+        .update_equipment_unit(
+            &owner_session,
+            &u2_recovered.id,
+            &eventrent_core::domain::inventory::UpdateEquipmentUnitInput {
+                expected_updated_at: u2_recovered.updated_at.clone(),
+                warehouse_id: Some(wh2.id.clone()),
+                serial_number: None,
+                status: None,
+                physical_condition: None,
+                notes: None,
+                acquisition_date: None,
+                warranty_expires_at: None,
+                acquisition_cost_cents: None,
+                supplier_id: None,
+                invoice_number: None,
+                origin: None,
+                return_by: None,
+                usage_hours: None,
+                location_note: None,
+                active: None,
+                status_change_reason: None,
+                container_id: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(u2_transferred.warehouse_id, wh2.id);
+
+    // 4.2. Coloca em maintenance e move para wh1
+    let u2_maint = app_state
+        .services
+        .update_equipment_unit(
+            &owner_session,
+            &u2_transferred.id,
+            &eventrent_core::domain::inventory::UpdateEquipmentUnitInput {
+                expected_updated_at: u2_transferred.updated_at.clone(),
+                warehouse_id: None,
+                serial_number: None,
+                status: Some(eventrent_core::domain::inventory::UnitStatus::Maintenance),
+                physical_condition: None,
+                notes: None,
+                acquisition_date: None,
+                warranty_expires_at: None,
+                acquisition_cost_cents: None,
+                supplier_id: None,
+                invoice_number: None,
+                origin: None,
+                return_by: None,
+                usage_hours: None,
+                location_note: None,
+                active: None,
+                status_change_reason: Some("Revisão de conectores".to_string()),
+                container_id: None,
+            },
+        )
+        .await
+        .unwrap();
+
+    let u2_maint_moved = app_state
+        .services
+        .update_equipment_unit(
+            &owner_session,
+            &u2_maint.id,
+            &eventrent_core::domain::inventory::UpdateEquipmentUnitInput {
+                expected_updated_at: u2_maint.updated_at.clone(),
+                warehouse_id: Some(wh1.id.clone()),
+                serial_number: None,
+                status: None,
+                physical_condition: None,
+                notes: None,
+                acquisition_date: None,
+                warranty_expires_at: None,
+                acquisition_cost_cents: None,
+                supplier_id: None,
+                invoice_number: None,
+                origin: None,
+                return_by: None,
+                usage_hours: None,
+                location_note: None,
+                active: None,
+                status_change_reason: None,
+                container_id: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(u2_maint_moved.warehouse_id, wh1.id);
+
+    // 4.3. Coloca em damaged e move para wh2
+    let u2_damaged = app_state
+        .services
+        .update_equipment_unit(
+            &owner_session,
+            &u2_maint_moved.id,
+            &eventrent_core::domain::inventory::UpdateEquipmentUnitInput {
+                expected_updated_at: u2_maint_moved.updated_at.clone(),
+                warehouse_id: None,
+                serial_number: None,
+                status: Some(eventrent_core::domain::inventory::UnitStatus::Damaged),
+                physical_condition: None,
+                notes: None,
+                acquisition_date: None,
+                warranty_expires_at: None,
+                acquisition_cost_cents: None,
+                supplier_id: None,
+                invoice_number: None,
+                origin: None,
+                return_by: None,
+                usage_hours: None,
+                location_note: None,
+                active: None,
+                status_change_reason: Some("Dano constatado".to_string()),
+                container_id: None,
+            },
+        )
+        .await
+        .unwrap();
+
+    let u2_damaged_moved = app_state
+        .services
+        .update_equipment_unit(
+            &owner_session,
+            &u2_damaged.id,
+            &eventrent_core::domain::inventory::UpdateEquipmentUnitInput {
+                expected_updated_at: u2_damaged.updated_at.clone(),
+                warehouse_id: Some(wh2.id.clone()),
+                serial_number: None,
+                status: None,
+                physical_condition: None,
+                notes: None,
+                acquisition_date: None,
+                warranty_expires_at: None,
+                acquisition_cost_cents: None,
+                supplier_id: None,
+                invoice_number: None,
+                origin: None,
+                return_by: None,
+                usage_hours: None,
+                location_note: None,
+                active: None,
+                status_change_reason: None,
+                container_id: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(u2_damaged_moved.warehouse_id, wh2.id);
+
+    // 5. Exclusão por engano (<24h) de unidade recém cadastrada
+    let u_accidental = app_state
+        .services
+        .create_equipment_unit(
+            &owner_session,
+            &eventrent_core::domain::inventory::CreateEquipmentUnitInput {
+                equipment_model_id: model_serial.model.id.clone(),
+                warehouse_id: Some(wh1.id.clone()),
+                serial_number: Some("SN-ACCIDENTAL".to_string()),
+                physical_condition: Some(eventrent_core::domain::inventory::PhysicalCondition::New),
+                notes: None,
+                acquisition_date: None,
+                warranty_expires_at: None,
+                acquisition_cost_cents: None,
+                supplier_id: None,
+                invoice_number: None,
+                origin: None,
+                return_by: None,
+                usage_hours: None,
+                location_note: None,
+                batch_id: None,
+                container_id: None,
+            },
+        )
+        .await
+        .unwrap();
+
+    app_state
+        .services
+        .delete_equipment_unit(&owner_session, &u_accidental.id)
+        .await
+        .unwrap();
+
+    // 6. Conciliação Matemática Rigorosa em wh1 e wh2
+    for wh in [&wh1, &wh2] {
+        let bal = app_state
+            .services
+            .get_stock_balance(&owner_session, &wh.id, &model_serial.model.id)
+            .await
+            .unwrap();
+
+        let movs = app_state
+            .services
+            .list_stock_movements(
+                &owner_session,
+                &eventrent_core::domain::inventory::StockMovementFilter {
+                    equipment_model_id: Some(model_serial.model.id.clone()),
+                    equipment_unit_id: None,
+                    warehouse_id: Some(wh.id.clone()),
+                    movement_type: None,
+                    limit: Some(500),
+                },
+            )
+            .await
+            .unwrap();
+
+        let mut ledger_on_hand = 0i64;
+        let mut ledger_maintenance = 0i64;
+        for m in &movs {
+            let eff = eventrent_core::domain::inventory::calculate_stock_balance_effect(
+                m.movement_type,
+                m.quantity,
+                m.from_warehouse_id.as_deref() == Some(&wh.id),
+                m.to_warehouse_id.as_deref() == Some(&wh.id),
+                m.previous_unit_status,
+                m.new_unit_status,
+            );
+            if m.from_warehouse_id.as_deref() == Some(&wh.id) {
+                ledger_on_hand += eff.from_on_hand_delta;
+                ledger_maintenance += eff.from_maintenance_delta;
+            }
+            if m.to_warehouse_id.as_deref() == Some(&wh.id) {
+                ledger_on_hand += eff.to_on_hand_delta;
+                ledger_maintenance += eff.to_maintenance_delta;
+            }
+        }
+
+        assert_eq!(
+            bal.quantity_on_hand, ledger_on_hand,
+            "Saldo quantity_on_hand deve ser idêntico ao livro-razão no depósito {}",
+            wh.code
+        );
+        assert_eq!(
+            bal.quantity_maintenance, ledger_maintenance,
+            "Saldo quantity_maintenance deve ser idêntico ao livro-razão no depósito {}",
+            wh.code
+        );
+
+        let units_in_wh = app_state
+            .services
+            .list_equipment_units(
+                &owner_session,
+                &eventrent_core::domain::inventory::EquipmentUnitFilter {
+                    equipment_model_id: Some(model_serial.model.id.clone()),
+                    warehouse_id: Some(wh.id.clone()),
+                    status: None,
+                    search: None,
+                    active_only: Some(true),
+                    limit: Some(500),
+                    cursor: None,
+                    batch_id: None,
+                    container_id: None,
+                },
+            )
+            .await
+            .unwrap();
+
+        let physical_on_hand = units_in_wh
+            .items
+            .iter()
+            .filter(|u| {
+                matches!(
+                    u.unit.status,
+                    eventrent_core::domain::inventory::UnitStatus::Available
+                        | eventrent_core::domain::inventory::UnitStatus::Maintenance
+                        | eventrent_core::domain::inventory::UnitStatus::Damaged
+                )
+            })
+            .count() as i64;
+
+        let physical_maintenance = units_in_wh
+            .items
+            .iter()
+            .filter(|u| u.unit.status == eventrent_core::domain::inventory::UnitStatus::Maintenance)
+            .count() as i64;
+
+        assert_eq!(
+            bal.quantity_on_hand, physical_on_hand,
+            "Saldo quantity_on_hand deve coincidir com contagem de unidades ativas físicas no depósito {}",
+            wh.code
+        );
+        assert_eq!(
+            bal.quantity_maintenance, physical_maintenance,
+            "Saldo quantity_maintenance deve coincidir com contagem em manutenção no depósito {}",
+            wh.code
+        );
+    }
+}
+
+#[tokio::test]
+async fn test_inventory_task0_record_stock_movement_restricted_to_quantity_models() {
+    let (app_state, _guard, _tenant_id, owner_session, _db_path) = setup_real_app_state().await;
+
+    let cat = app_state
+        .services
+        .create_category(
+            &owner_session,
+            &eventrent_core::domain::catalog::CreateCategoryInput {
+                name: "Iluminação Robótica".to_string(),
+                parent_id: None,
+                description: None,
+                active: true,
+                sort_order: 1,
+                label_code: None,
+                label_pattern: None,
+            },
+        )
+        .await
+        .unwrap();
+
+    let serial_model = app_state
+        .services
+        .create_equipment_model(
+            &owner_session,
+            &eventrent_core::CreateEquipmentModelInput {
+                category_id: cat.id.clone(),
+                brand_id: None,
+                name: "Moving Light 7R Serializado".to_string(),
+                model_code: Some("MV-7R".to_string()),
+                sku: None,
+                ean: None,
+                ncm: None,
+                description: None,
+                control_mode: eventrent_core::ControlMode::Serialized,
+                weight_kg: None,
+                length_cm: None,
+                width_cm: None,
+                height_cm: None,
+                power_watts: None,
+                voltage: None,
+                amperage: None,
+                requires_case: false,
+                units_per_case: None,
+                daily_rate_cents: Some(15000),
+                cost_price_cents: None,
+                replacement_value_cents: None,
+                active: true,
+                attribute_values: vec![],
+                label_code: None,
+                label_pattern: None,
+            },
+        )
+        .await
+        .unwrap();
+
+    let bulk_model = app_state
+        .services
+        .create_equipment_model(
+            &owner_session,
+            &eventrent_core::CreateEquipmentModelInput {
+                category_id: cat.id.clone(),
+                brand_id: None,
+                name: "Fita Hellermann Quantidade".to_string(),
+                model_code: Some("FITA-HL".to_string()),
+                sku: None,
+                ean: None,
+                ncm: None,
+                description: None,
+                control_mode: eventrent_core::ControlMode::Quantity,
+                weight_kg: None,
+                length_cm: None,
+                width_cm: None,
+                height_cm: None,
+                power_watts: None,
+                voltage: None,
+                amperage: None,
+                requires_case: false,
+                units_per_case: None,
+                daily_rate_cents: Some(500),
+                cost_price_cents: None,
+                replacement_value_cents: None,
+                active: true,
+                attribute_values: vec![],
+                label_code: None,
+                label_pattern: None,
+            },
+        )
+        .await
+        .unwrap();
+
+    let wh = app_state
+        .services
+        .create_warehouse(
+            &owner_session,
+            &eventrent_core::domain::inventory::CreateWarehouseInput {
+                name: "Depósito Geral Quantidade".to_string(),
+                code: "WH-QTY-01".to_string(),
+                description: None,
+                address_line1: None,
+                address_line2: None,
+                city: None,
+                state: None,
+                postal_code: None,
+                is_default: Some(false),
+            },
+        )
+        .await
+        .unwrap();
+
+    // 1. Tentar record_stock_movement com modelo serializado deve FALHAR categoricamente com CoreError::Validation
+    let err_serial = app_state
+        .services
+        .record_stock_movement(
+            &owner_session,
+            &eventrent_core::domain::inventory::RecordStockMovementInput {
+                equipment_model_id: serial_model.model.id.clone(),
+                from_warehouse_id: None,
+                to_warehouse_id: Some(wh.id.clone()),
+                movement_type: eventrent_core::domain::inventory::StockMovementType::PurchaseIn,
+                quantity: 1,
+                reason: "Tentativa indevida de movimentação manual em modelo serializado"
+                    .to_string(),
+                reference_id: None,
+            },
+        )
+        .await
+        .unwrap_err();
+
+    match err_serial {
+        eventrent_core::CoreError::Validation(msg) => {
+            assert!(
+                msg.contains("Movimentações manuais são permitidas apenas para modelos de controle por quantidade"),
+                "Mensagem de erro deve indicar que movimentações manuais são exclusivas para modelos quantity: {}",
+                msg
+            );
+        }
+        other => panic!("Esperado CoreError::Validation, recebido: {:?}", other),
+    }
+
+    // 2. Chamar record_stock_movement com modelo quantity deve TER SUCESSO
+    let mov_qty = app_state
+        .services
+        .record_stock_movement(
+            &owner_session,
+            &eventrent_core::domain::inventory::RecordStockMovementInput {
+                equipment_model_id: bulk_model.model.id.clone(),
+                from_warehouse_id: None,
+                to_warehouse_id: Some(wh.id.clone()),
+                movement_type: eventrent_core::domain::inventory::StockMovementType::PurchaseIn,
+                quantity: 50,
+                reason: "Entrada legítima de 50 unidades de modelo por quantidade".to_string(),
+                reference_id: None,
+            },
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(mov_qty.quantity, 50);
+
+    let bal = app_state
+        .services
+        .get_stock_balance(&owner_session, &wh.id, &bulk_model.model.id)
+        .await
+        .unwrap();
+    assert_eq!(bal.quantity_on_hand, 50);
+}
+
+#[tokio::test]
+async fn test_catalog_task0_sanitize_model_financials_json_serialization_all_roles() {
+    let (app_state, _guard, tenant_id, owner_session, _db_path) = setup_real_app_state().await;
+
+    // 1. Setup de usuários e sessões para os 4 perfis
+    let fin_role = app_state
+        .services
+        .stores
+        .roles
+        .find_by_slug(&tenant_id, "finance")
+        .await
+        .unwrap()
+        .expect("Papel finance deve existir");
+
+    let _fin_user = app_state
+        .services
+        .create_user(
+            &owner_session,
+            &CreateUserInput {
+                name: "Felipe Financeiro".to_string(),
+                email: "felipe.fin@task03.local".to_string(),
+                password: "SenhaForte123!".to_string(),
+                role_id: fin_role.id.clone(),
+            },
+        )
+        .await
+        .unwrap();
+
+    let fin_session = app_state
+        .services
+        .login(
+            &tenant_id,
+            &LoginInput {
+                email: "felipe.fin@task03.local".to_string(),
+                password: "SenhaForte123!".to_string(),
+            },
+            &LoginPolicy::default(),
+            30,
+        )
+        .await
+        .unwrap();
+
+    let wh_role = app_state
+        .services
+        .stores
+        .roles
+        .find_by_slug(&tenant_id, "warehouse")
+        .await
+        .unwrap()
+        .expect("Papel warehouse deve existir");
+
+    let _stock_user = app_state
+        .services
+        .create_user(
+            &owner_session,
+            &CreateUserInput {
+                name: "Eduardo Estoquista".to_string(),
+                email: "eduardo.wh@task03.local".to_string(),
+                password: "SenhaForte123!".to_string(),
+                role_id: wh_role.id.clone(),
+            },
+        )
+        .await
+        .unwrap();
+
+    let stock_session = app_state
+        .services
+        .login(
+            &tenant_id,
+            &LoginInput {
+                email: "eduardo.wh@task03.local".to_string(),
+                password: "SenhaForte123!".to_string(),
+            },
+            &LoginPolicy::default(),
+            30,
+        )
+        .await
+        .unwrap();
+
+    let tech_role = app_state
+        .services
+        .stores
+        .roles
+        .find_by_slug(&tenant_id, "technician")
+        .await
+        .unwrap()
+        .expect("Papel technician deve existir");
+
+    let _tech_user = app_state
+        .services
+        .create_user(
+            &owner_session,
+            &CreateUserInput {
+                name: "Tiago Tecnico".to_string(),
+                email: "tiago.tech@task03.local".to_string(),
+                password: "SenhaForte123!".to_string(),
+                role_id: tech_role.id.clone(),
+            },
+        )
+        .await
+        .unwrap();
+
+    let tech_session = app_state
+        .services
+        .login(
+            &tenant_id,
+            &LoginInput {
+                email: "tiago.tech@task03.local".to_string(),
+                password: "SenhaForte123!".to_string(),
+            },
+            &LoginPolicy::default(),
+            30,
+        )
+        .await
+        .unwrap();
+
+    // 2. Criação de Categoria e Modelo com dados financeiros confidenciais pelo Proprietário
+    let cat = app_state
+        .services
+        .create_category(
+            &owner_session,
+            &eventrent_core::domain::catalog::CreateCategoryInput {
+                name: "Projetores Laser".to_string(),
+                parent_id: None,
+                description: None,
+                active: true,
+                sort_order: 1,
+                label_code: None,
+                label_pattern: None,
+            },
+        )
+        .await
+        .unwrap();
+
+    let model_created = app_state
+        .services
+        .create_equipment_model(
+            &owner_session,
+            &eventrent_core::CreateEquipmentModelInput {
+                category_id: cat.id.clone(),
+                brand_id: None,
+                name: "Projetor Laser 15k Lumens".to_string(),
+                model_code: Some("PRJ-15K".to_string()),
+                sku: Some("SKU-PRJ-15K".to_string()),
+                ean: None,
+                ncm: None,
+                description: Some("Projetor de altíssimo brilho para arenas".to_string()),
+                control_mode: eventrent_core::ControlMode::Serialized,
+                weight_kg: None,
+                length_cm: None,
+                width_cm: None,
+                height_cm: None,
+                power_watts: None,
+                voltage: None,
+                amperage: None,
+                requires_case: true,
+                units_per_case: Some(1),
+                daily_rate_cents: Some(85000),
+                cost_price_cents: Some(3000000), // R$ 30.000,00
+                replacement_value_cents: Some(4500000), // R$ 45.000,00
+                active: true,
+                attribute_values: vec![],
+                label_code: None,
+                label_pattern: None,
+            },
+        )
+        .await
+        .unwrap();
+
+    let model_id = &model_created.model.id;
+
+    // 3. Teste por Perfil: get_equipment_model e serialização JSON
+    // A) Proprietário (tem finance:read): deve ver todos os valores
+    let m_owner = app_state
+        .services
+        .get_equipment_model(&owner_session, model_id)
+        .await
+        .unwrap();
+    assert_eq!(m_owner.model.cost_price_cents, Some(3000000));
+    assert_eq!(m_owner.model.replacement_value_cents, Some(4500000));
+    let json_owner = serde_json::to_string(&m_owner).unwrap();
+    assert!(
+        json_owner.contains("3000000") && json_owner.contains("4500000"),
+        "JSON do proprietário deve conter os valores financeiros"
+    );
+
+    // B) Financeiro (tem finance:read): deve ver todos os valores
+    let m_fin = app_state
+        .services
+        .get_equipment_model(&fin_session, model_id)
+        .await
+        .unwrap();
+    assert_eq!(m_fin.model.cost_price_cents, Some(3000000));
+    assert_eq!(m_fin.model.replacement_value_cents, Some(4500000));
+    let json_fin = serde_json::to_string(&m_fin).unwrap();
+    assert!(
+        json_fin.contains("3000000") && json_fin.contains("4500000"),
+        "JSON do financeiro deve conter os valores financeiros"
+    );
+
+    // C) Estoquista (NÃO tem finance:read): campos devem ser sanitizados para None e null no JSON
+    let m_stock = app_state
+        .services
+        .get_equipment_model(&stock_session, model_id)
+        .await
+        .unwrap();
+    assert_eq!(
+        m_stock.model.cost_price_cents, None,
+        "cost_price_cents deve ser None para o estoquista"
+    );
+    assert_eq!(
+        m_stock.model.replacement_value_cents, None,
+        "replacement_value_cents deve ser None para o estoquista"
+    );
+    let json_stock = serde_json::to_string(&m_stock).unwrap();
+    assert!(
+        !json_stock.contains("3000000") && !json_stock.contains("4500000"),
+        "JSON do estoquista JAMAIS deve conter valores confidenciais de custo ou reposição: {}",
+        json_stock
+    );
+    let val_stock: serde_json::Value = serde_json::from_str(&json_stock).unwrap();
+    assert!(
+        val_stock["model"]["cost_price_cents"].is_null(),
+        "Campo cost_price_cents no JSON do estoquista deve ser nulo"
+    );
+    assert!(
+        val_stock["model"]["replacement_value_cents"].is_null(),
+        "Campo replacement_value_cents no JSON do estoquista deve ser nulo"
+    );
+
+    // D) Técnico (NÃO tem finance:read): campos devem ser sanitizados para None e null no JSON
+    let m_tech = app_state
+        .services
+        .get_equipment_model(&tech_session, model_id)
+        .await
+        .unwrap();
+    assert_eq!(
+        m_tech.model.cost_price_cents, None,
+        "cost_price_cents deve ser None para o técnico"
+    );
+    assert_eq!(
+        m_tech.model.replacement_value_cents, None,
+        "replacement_value_cents deve ser None para o técnico"
+    );
+    let json_tech = serde_json::to_string(&m_tech).unwrap();
+    assert!(
+        !json_tech.contains("3000000") && !json_tech.contains("4500000"),
+        "JSON do técnico JAMAIS deve conter valores confidenciais de custo ou reposição: {}",
+        json_tech
+    );
+    let val_tech: serde_json::Value = serde_json::from_str(&json_tech).unwrap();
+    assert!(
+        val_tech["model"]["cost_price_cents"].is_null(),
+        "Campo cost_price_cents no JSON do técnico deve ser nulo"
+    );
+    assert!(
+        val_tech["model"]["replacement_value_cents"].is_null(),
+        "Campo replacement_value_cents no JSON do técnico deve ser nulo"
+    );
+
+    // 4. Teste por Perfil: list_equipment_models e serialização JSON
+    let list_owner = app_state
+        .services
+        .list_equipment_models(
+            &owner_session,
+            &eventrent_core::CatalogListFilter {
+                query: Some("Projetor Laser".to_string()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let json_list_owner = serde_json::to_string(&list_owner).unwrap();
+    assert!(json_list_owner.contains("3000000"));
+
+    let list_stock = app_state
+        .services
+        .list_equipment_models(
+            &stock_session,
+            &eventrent_core::CatalogListFilter {
+                query: Some("Projetor Laser".to_string()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let json_list_stock = serde_json::to_string(&list_stock).unwrap();
+    assert!(
+        !json_list_stock.contains("3000000") && !json_list_stock.contains("4500000"),
+        "Listagem serializada em JSON para estoquista não deve conter valores financeiros"
+    );
+
+    let list_tech = app_state
+        .services
+        .list_equipment_models(
+            &tech_session,
+            &eventrent_core::CatalogListFilter {
+                query: Some("Projetor Laser".to_string()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let json_list_tech = serde_json::to_string(&list_tech).unwrap();
+    assert!(
+        !json_list_tech.contains("3000000") && !json_list_tech.contains("4500000"),
+        "Listagem serializada em JSON para técnico não deve conter valores financeiros"
+    );
+
+    // 5. Teste de update_equipment_model: retorno sanitizado para quem não tem finance:read
+    let updated_by_stock = app_state
+        .services
+        .update_equipment_model(
+            &stock_session,
+            model_id,
+            &eventrent_core::domain::catalog::UpdateEquipmentModelInput {
+                expected_updated_at: model_created.model.updated_at.clone(),
+                category_id: cat.id.clone(),
+                brand_id: None,
+                name: "Projetor Laser 15k Lumens (Revisado)".to_string(),
+                model_code: Some("PRJ-15K-REV".to_string()),
+                sku: Some("SKU-PRJ-15K".to_string()),
+                ean: None,
+                ncm: None,
+                description: Some("Descrição atualizada pelo estoque".to_string()),
+                control_mode: eventrent_core::ControlMode::Serialized,
+                weight_kg: None,
+                length_cm: None,
+                width_cm: None,
+                height_cm: None,
+                power_watts: None,
+                voltage: None,
+                amperage: None,
+                requires_case: true,
+                units_per_case: Some(1),
+                daily_rate_cents: Some(85000),
+                cost_price_cents: None,
+                replacement_value_cents: None,
+                active: true,
+                attribute_values: vec![],
+                label_code: None,
+                label_pattern: None,
+            },
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(
+        updated_by_stock.model.cost_price_cents, None,
+        "Retorno de update_equipment_model para estoque deve estar sanitizado"
+    );
+    assert_eq!(
+        updated_by_stock.model.replacement_value_cents, None,
+        "Retorno de update_equipment_model para estoque deve estar sanitizado"
+    );
+    let json_updated_stock = serde_json::to_string(&updated_by_stock).unwrap();
+    assert!(
+        !json_updated_stock.contains("3000000") && !json_updated_stock.contains("4500000"),
+        "JSON retornado ao estoque no update não deve expor valores financeiros confidenciais"
     );
 }

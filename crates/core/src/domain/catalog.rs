@@ -128,6 +128,8 @@ pub struct EquipmentCategory {
     pub name_normalized: String,
     pub description: Option<String>,
     pub sort_order: i64,
+    pub label_code: Option<String>,
+    pub label_pattern: Option<String>,
     pub active: bool,
     pub created_at: String,
     pub updated_at: String,
@@ -196,6 +198,8 @@ pub struct EquipmentModel {
     pub daily_rate_cents: Option<i64>,
     pub replacement_value_cents: Option<i64>,
     pub cost_price_cents: Option<i64>,
+    pub label_code: Option<String>,
+    pub label_pattern: Option<String>,
     pub active: bool,
     pub search_text: String,
     pub created_at: String,
@@ -271,6 +275,8 @@ pub struct CreateCategoryInput {
     pub name: String,
     pub description: Option<String>,
     pub sort_order: i64,
+    pub label_code: Option<String>,
+    pub label_pattern: Option<String>,
     pub active: bool,
 }
 
@@ -280,6 +286,8 @@ pub struct UpdateCategoryInput {
     pub name: String,
     pub description: Option<String>,
     pub sort_order: i64,
+    pub label_code: Option<String>,
+    pub label_pattern: Option<String>,
     pub active: bool,
     pub expected_updated_at: String,
 }
@@ -341,6 +349,8 @@ pub struct CreateEquipmentModelInput {
     pub daily_rate_cents: Option<i64>,
     pub replacement_value_cents: Option<i64>,
     pub cost_price_cents: Option<i64>,
+    pub label_code: Option<String>,
+    pub label_pattern: Option<String>,
     pub active: bool,
     pub attribute_values: Vec<AttributeValueInput>,
 }
@@ -368,6 +378,8 @@ pub struct UpdateEquipmentModelInput {
     pub daily_rate_cents: Option<i64>,
     pub replacement_value_cents: Option<i64>,
     pub cost_price_cents: Option<i64>,
+    pub label_code: Option<String>,
+    pub label_pattern: Option<String>,
     pub active: bool,
     pub attribute_values: Vec<AttributeValueInput>,
     pub expected_updated_at: String,

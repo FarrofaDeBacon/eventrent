@@ -1,10 +1,12 @@
 use async_trait::async_trait;
 use chrono::Utc;
 use eventrent_core::{
-    calculate_stock_balance_effect, format_patrimony_tag, CoreError, EquipmentUnit,
+    calculate_stock_balance_effect, format_patrimony_tag, BarcodeType, ContainerStatus,
+    ContainerType, CoreError, EquipmentContainer, EquipmentContainerWithCount, EquipmentUnit,
     EquipmentUnitDetails, EquipmentUnitFilter, EquipmentUnitListPage, InventoryStore,
-    PhysicalCondition, Result, StockBalance, StockMovement, StockMovementFilter, StockMovementType,
-    UnitOrigin, UnitStatus, Warehouse,
+    LabelPrintLog, LabelTemplate, MediaType, PhysicalCondition, Result, StockBalance,
+    StockMovement, StockMovementFilter, StockMovementType, UnitBatch, UnitBatchDetails,
+    UnitBatchFilter, UnitOrigin, UnitStatus, Warehouse,
 };
 use sqlx::{QueryBuilder, Row, Sqlite};
 use uuid::Uuid;
@@ -59,11 +61,109 @@ fn parse_equipment_unit_row(row: &sqlx::sqlite::SqliteRow) -> Result<EquipmentUn
         return_by: row.get("return_by"),
         usage_hours: row.get("usage_hours"),
         location_note: row.get("location_note"),
+        batch_id: row.get("batch_id"),
+        container_id: row.get("container_id"),
         active: row.get::<i64, _>("active") != 0,
         created_at: row.get("created_at"),
         updated_at: row.get("updated_at"),
         deleted_at: row.get("deleted_at"),
         created_by: row.get("created_by"),
+    })
+}
+
+fn parse_unit_batch_row(row: &sqlx::sqlite::SqliteRow) -> UnitBatch {
+    UnitBatch {
+        id: row.get("id"),
+        tenant_id: row.get("tenant_id"),
+        request_id: row.get("request_id"),
+        equipment_model_id: row.get("equipment_model_id"),
+        supplier_id: row.get("supplier_id"),
+        invoice_number: row.get("invoice_number"),
+        acquisition_date: row.get("acquisition_date"),
+        warranty_expires_at: row.get("warranty_expires_at"),
+        total_cost_cents: row.get("total_cost_cents"),
+        cost_price_cents: row.get("cost_price_cents"),
+        quantity: row.get("quantity"),
+        prefix_applied: row.get("prefix_applied"),
+        notes: row.get("notes"),
+        created_at: row.get("created_at"),
+        created_by: row.get("created_by"),
+        created_container_ids: Vec::new(),
+    }
+}
+
+fn parse_equipment_container_row(row: &sqlx::sqlite::SqliteRow) -> Result<EquipmentContainer> {
+    let type_raw: String = row.get("container_type");
+    let container_type = ContainerType::parse(&type_raw)?;
+    let status_raw: String = row.get("status");
+    let status = ContainerStatus::parse(&status_raw)?;
+    Ok(EquipmentContainer {
+        id: row.get("id"),
+        tenant_id: row.get("tenant_id"),
+        code: row.get("code"),
+        name: row.get("name"),
+        container_type,
+        status,
+        capacity: row.get("capacity"),
+        current_warehouse_id: row.get("current_warehouse_id"),
+        notes: row.get("notes"),
+        created_at: row.get("created_at"),
+        updated_at: row.get("updated_at"),
+        deleted_at: row.get("deleted_at"),
+        created_by: row.get("created_by"),
+    })
+}
+
+fn parse_label_template_row(row: &sqlx::sqlite::SqliteRow) -> Result<LabelTemplate> {
+    let media_raw: String = row.get("media_type");
+    let media_type = MediaType::parse(&media_raw)?;
+    let barcode_raw: String = row.get("barcode_type");
+    let barcode_type = BarcodeType::parse(&barcode_raw)?;
+    let width_mm: f64 = row.get("width_mm");
+    let height_mm: f64 = row.get("height_mm");
+    let layout_raw: String = row.get("layout_fields_json");
+    let layout_fields =
+        eventrent_core::parse_and_validate_layout_fields_json(&layout_raw, width_mm, height_mm)?;
+    Ok(LabelTemplate {
+        id: row.get("id"),
+        tenant_id: row.get("tenant_id"),
+        name: row.get("name"),
+        description: row.get("description"),
+        media_type,
+        width_mm,
+        height_mm,
+        columns: row.get("columns"),
+        rows: row.get("rows"),
+        horizontal_pitch_mm: row.get("horizontal_pitch_mm"),
+        vertical_pitch_mm: row.get("vertical_pitch_mm"),
+        top_margin_mm: row.get("top_margin_mm"),
+        left_margin_mm: row.get("left_margin_mm"),
+        include_barcode: row.get::<i64, _>("include_barcode") != 0,
+        barcode_type,
+        include_qr: row.get::<i64, _>("include_qr") != 0,
+        include_logo: row.get::<i64, _>("include_logo") != 0,
+        include_model_name: row.get::<i64, _>("include_model_name") != 0,
+        include_serial_number: row.get::<i64, _>("include_serial_number") != 0,
+        layout_fields,
+        is_default: row.get::<i64, _>("is_default") != 0,
+        active: row.get::<i64, _>("active") != 0,
+        created_at: row.get("created_at"),
+        updated_at: row.get("updated_at"),
+        deleted_at: row.get("deleted_at"),
+    })
+}
+
+fn parse_label_print_log_row(row: &sqlx::sqlite::SqliteRow) -> Result<LabelPrintLog> {
+    Ok(LabelPrintLog {
+        id: row.get("id"),
+        tenant_id: row.get("tenant_id"),
+        template_id: row.get("template_id"),
+        unit_ids_json: row.get("unit_ids_json"),
+        batch_id: row.get("batch_id"),
+        reprint_of: row.get("reprint_of"),
+        total_printed: row.get("total_printed"),
+        printed_by: row.get("printed_by"),
+        printed_at: row.get("printed_at"),
     })
 }
 
@@ -307,8 +407,8 @@ impl InventoryStore for SqliteStore {
                 id, tenant_id, equipment_model_id, warehouse_id, patrimony_tag, serial_number,
                 status, physical_condition, notes, acquisition_date, warranty_expires_at,
                 acquisition_cost_cents, supplier_id, invoice_number, origin, return_by,
-                usage_hours, location_note, active, created_at, updated_at, deleted_at, created_by
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                usage_hours, location_note, batch_id, container_id, active, created_at, updated_at, deleted_at, created_by
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             "#,
         )
         .bind(&unit.id)
@@ -329,6 +429,8 @@ impl InventoryStore for SqliteStore {
         .bind(&unit.return_by)
         .bind(unit.usage_hours)
         .bind(&unit.location_note)
+        .bind(&unit.batch_id)
+        .bind(&unit.container_id)
         .bind(if unit.active { 1i64 } else { 0i64 })
         .bind(&unit.created_at)
         .bind(&unit.updated_at)
@@ -346,7 +448,7 @@ impl InventoryStore for SqliteStore {
                 notes = ?, acquisition_date = ?, warranty_expires_at = ?,
                 acquisition_cost_cents = ?, supplier_id = ?, invoice_number = ?,
                 origin = ?, return_by = ?, usage_hours = ?, location_note = ?,
-                active = ?, updated_at = ?
+                container_id = ?, active = ?, updated_at = ?
             WHERE tenant_id = ? AND id = ? AND deleted_at IS NULL
             "#,
         )
@@ -364,6 +466,7 @@ impl InventoryStore for SqliteStore {
         .bind(&unit.return_by)
         .bind(unit.usage_hours)
         .bind(&unit.location_note)
+        .bind(&unit.container_id)
         .bind(if unit.active { 1i64 } else { 0i64 })
         .bind(&unit.updated_at)
         .bind(&unit.tenant_id)
@@ -432,6 +535,12 @@ impl InventoryStore for SqliteStore {
         if let Some(true) = filter.active_only {
             qb.push(" AND active = 1 ");
         }
+        if let Some(ref bid) = filter.batch_id {
+            qb.push(" AND batch_id = ").push_bind(bid);
+        }
+        if let Some(ref cid) = filter.container_id {
+            qb.push(" AND container_id = ").push_bind(cid);
+        }
         if let Some(ref s) = filter.search {
             let s_trimmed: String = s.chars().take(100).collect();
             let terms: Vec<&str> = s_trimmed.split_whitespace().take(8).collect();
@@ -476,7 +585,7 @@ impl InventoryStore for SqliteStore {
             SELECT u.id, u.tenant_id, u.equipment_model_id, u.warehouse_id, u.patrimony_tag, u.serial_number,
                    u.status, u.physical_condition, u.notes, u.acquisition_date, u.warranty_expires_at,
                    u.acquisition_cost_cents, u.supplier_id, u.invoice_number, u.origin, u.return_by,
-                   u.usage_hours, u.location_note, u.active, u.created_at, u.updated_at, u.deleted_at, u.created_by,
+                   u.usage_hours, u.location_note, u.batch_id, u.container_id, u.active, u.created_at, u.updated_at, u.deleted_at, u.created_by,
                    m.name AS model_name,
                    w.name AS warehouse_name,
                    COALESCE(ma.thumb_blob_id, ma.blob_id) AS primary_thumb_blob_id
@@ -505,6 +614,12 @@ impl InventoryStore for SqliteStore {
         }
         if let Some(true) = filter.active_only {
             qb.push(" AND u.active = 1 ");
+        }
+        if let Some(ref bid) = filter.batch_id {
+            qb.push(" AND u.batch_id = ").push_bind(bid);
+        }
+        if let Some(ref cid) = filter.container_id {
+            qb.push(" AND u.container_id = ").push_bind(cid);
         }
 
         // R5: Busca com escape rigoroso de metacaracteres LIKE (%, _, \) e limite de 8 termos
@@ -841,6 +956,677 @@ impl InventoryStore for SqliteStore {
         let mut list = Vec::with_capacity(rows.len());
         for r in &rows {
             list.push(parse_stock_movement_row(r)?);
+        }
+        Ok(list)
+    }
+
+    // ==========================================
+    // 4. PATRIMONY COUNTERS (ATOMIC SEGMENTED)
+    // ==========================================
+
+    async fn reserve_patrimony_block(
+        &self,
+        tenant_id: &str,
+        counter_key: &str,
+        count: i64,
+    ) -> Result<(i64, i64)> {
+        let count_val = count.max(1);
+        let now = Utc::now().to_rfc3339();
+
+        // Na primeira reserva da chave "EQ", herda o último número da tabela legada equipment_patrimony_seq
+        let init_query = if counter_key == "EQ" {
+            sqlx::query(
+                r#"
+                INSERT INTO patrimony_counter (tenant_id, counter_key, last_number, updated_at)
+                VALUES (
+                    ?,
+                    ?,
+                    COALESCE((SELECT last_number FROM equipment_patrimony_seq WHERE tenant_id = ?), 0),
+                    ?
+                )
+                ON CONFLICT (tenant_id, counter_key) DO NOTHING
+                "#,
+            )
+            .bind(tenant_id)
+            .bind(counter_key)
+            .bind(tenant_id)
+            .bind(&now)
+        } else {
+            sqlx::query(
+                r#"
+                INSERT INTO patrimony_counter (tenant_id, counter_key, last_number, updated_at)
+                VALUES (?, ?, 0, ?)
+                ON CONFLICT (tenant_id, counter_key) DO NOTHING
+                "#,
+            )
+            .bind(tenant_id)
+            .bind(counter_key)
+            .bind(&now)
+        };
+        self.execute(init_query).await?;
+
+        let inc_query = sqlx::query(
+            r#"
+            UPDATE patrimony_counter
+            SET last_number = last_number + ?, updated_at = ?
+            WHERE tenant_id = ? AND counter_key = ?
+            RETURNING last_number
+            "#,
+        )
+        .bind(count_val)
+        .bind(&now)
+        .bind(tenant_id)
+        .bind(counter_key);
+
+        let row = self.fetch_one(inc_query).await?;
+        let end_seq: i64 = row.get("last_number");
+        let start_seq = end_seq - count_val + 1;
+        Ok((start_seq, end_seq))
+    }
+
+    async fn peek_patrimony_counter(&self, tenant_id: &str, counter_key: &str) -> Result<i64> {
+        let query = sqlx::query(
+            "SELECT last_number FROM patrimony_counter WHERE tenant_id = ? AND counter_key = ?",
+        )
+        .bind(tenant_id)
+        .bind(counter_key);
+
+        let row = self.fetch_optional(query).await?;
+        Ok(row.map(|r| r.get("last_number")).unwrap_or(0))
+    }
+
+    // ==========================================
+    // 5. UNIT BATCHES
+    // ==========================================
+
+    async fn create_unit_batch(&self, batch: &UnitBatch) -> Result<()> {
+        let query = sqlx::query(
+            r#"
+            INSERT INTO unit_batch (
+                id, tenant_id, request_id, equipment_model_id, supplier_id, invoice_number,
+                acquisition_date, warranty_expires_at, total_cost_cents, cost_price_cents, quantity,
+                prefix_applied, notes, created_at, created_by
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            "#,
+        )
+        .bind(&batch.id)
+        .bind(&batch.tenant_id)
+        .bind(&batch.request_id)
+        .bind(&batch.equipment_model_id)
+        .bind(&batch.supplier_id)
+        .bind(&batch.invoice_number)
+        .bind(&batch.acquisition_date)
+        .bind(&batch.warranty_expires_at)
+        .bind(batch.total_cost_cents)
+        .bind(batch.cost_price_cents)
+        .bind(batch.quantity)
+        .bind(&batch.prefix_applied)
+        .bind(&batch.notes)
+        .bind(&batch.created_at)
+        .bind(&batch.created_by);
+
+        self.execute(query).await.map(|_| ())
+    }
+
+    async fn find_unit_batch_by_id(&self, tenant_id: &str, id: &str) -> Result<Option<UnitBatch>> {
+        let query = sqlx::query("SELECT * FROM unit_batch WHERE tenant_id = ? AND id = ?")
+            .bind(tenant_id)
+            .bind(id);
+
+        let maybe_row = self.fetch_optional(query).await?;
+        Ok(maybe_row.map(|r| parse_unit_batch_row(&r)))
+    }
+
+    async fn find_unit_batch_by_request_id(
+        &self,
+        tenant_id: &str,
+        request_id: &str,
+    ) -> Result<Option<UnitBatch>> {
+        let query = sqlx::query("SELECT * FROM unit_batch WHERE tenant_id = ? AND request_id = ?")
+            .bind(tenant_id)
+            .bind(request_id);
+
+        let maybe_row = self.fetch_optional(query).await?;
+        Ok(maybe_row.map(|r| parse_unit_batch_row(&r)))
+    }
+
+    async fn list_unit_batches(
+        &self,
+        tenant_id: &str,
+        filter: &UnitBatchFilter,
+    ) -> Result<Vec<UnitBatchDetails>> {
+        let mut qb = QueryBuilder::<Sqlite>::new(
+            r#"
+            SELECT b.*,
+                   m.name AS model_name,
+                   c.name AS supplier_name,
+                   (SELECT COUNT(*) FROM equipment_unit u WHERE u.tenant_id = b.tenant_id AND u.batch_id = b.id AND u.deleted_at IS NULL) AS units_count
+            FROM unit_batch b
+            INNER JOIN equipment_model m ON m.tenant_id = b.tenant_id AND m.id = b.equipment_model_id
+            LEFT JOIN customer c ON c.tenant_id = b.tenant_id AND c.id = b.supplier_id
+            WHERE b.tenant_id = 
+            "#,
+        );
+        qb.push_bind(tenant_id);
+
+        if let Some(ref mid) = filter.equipment_model_id {
+            qb.push(" AND b.equipment_model_id = ").push_bind(mid);
+        }
+        if let Some(ref sid) = filter.supplier_id {
+            qb.push(" AND b.supplier_id = ").push_bind(sid);
+        }
+        if let Some(ref q) = filter.query {
+            let pattern = format!("%{}%", q.trim());
+            qb.push(" AND (b.prefix_applied LIKE ")
+                .push_bind(pattern.clone());
+            qb.push(" OR b.invoice_number LIKE ")
+                .push_bind(pattern)
+                .push(") ");
+        }
+
+        qb.push(" ORDER BY b.created_at DESC");
+        let limit = filter.limit.unwrap_or(50).min(200);
+        qb.push(" LIMIT ").push_bind(limit as i64);
+        if let Some(offset) = filter.offset {
+            qb.push(" OFFSET ").push_bind(offset as i64);
+        }
+
+        let query = qb.build();
+        let rows = self.fetch_all(query).await?;
+        let mut list = Vec::with_capacity(rows.len());
+        for row in rows {
+            let batch = parse_unit_batch_row(&row);
+            let model_name: String = row.get("model_name");
+            let supplier_name: Option<String> = row.get("supplier_name");
+            let units_count: i64 = row.get("units_count");
+            list.push(UnitBatchDetails {
+                batch,
+                model_name,
+                supplier_name,
+                units_count,
+            });
+        }
+        Ok(list)
+    }
+
+    // ==========================================
+    // 6. EQUIPMENT CONTAINERS
+    // ==========================================
+
+    async fn create_container(&self, container: &EquipmentContainer) -> Result<()> {
+        let query = sqlx::query(
+            r#"
+            INSERT INTO equipment_container (
+                id, tenant_id, code, name, container_type, status, capacity, current_warehouse_id, notes, created_at, updated_at, deleted_at, created_by
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            "#,
+        )
+        .bind(&container.id)
+        .bind(&container.tenant_id)
+        .bind(&container.code)
+        .bind(&container.name)
+        .bind(container.container_type.as_str())
+        .bind(container.status.as_str())
+        .bind(container.capacity)
+        .bind(&container.current_warehouse_id)
+        .bind(&container.notes)
+        .bind(&container.created_at)
+        .bind(&container.updated_at)
+        .bind(&container.deleted_at)
+        .bind(&container.created_by);
+
+        self.execute(query).await.map(|_| ())
+    }
+
+    async fn update_container(&self, container: &EquipmentContainer) -> Result<()> {
+        let query = sqlx::query(
+            r#"
+            UPDATE equipment_container
+            SET code = ?, name = ?, container_type = ?, status = ?, capacity = ?, current_warehouse_id = ?, notes = ?, updated_at = ?
+            WHERE tenant_id = ? AND id = ? AND deleted_at IS NULL
+            "#,
+        )
+        .bind(&container.code)
+        .bind(&container.name)
+        .bind(container.container_type.as_str())
+        .bind(container.status.as_str())
+        .bind(container.capacity)
+        .bind(&container.current_warehouse_id)
+        .bind(&container.notes)
+        .bind(&container.updated_at)
+        .bind(&container.tenant_id)
+        .bind(&container.id);
+
+        let rows = self.execute(query).await?;
+        if rows.rows_affected() == 0 {
+            return Err(CoreError::NotFound(format!(
+                "Contêiner '{}' não encontrado.",
+                container.id
+            )));
+        }
+        Ok(())
+    }
+
+    async fn delete_container(&self, tenant_id: &str, id: &str) -> Result<()> {
+        let now = Utc::now().to_rfc3339();
+        let query = sqlx::query(
+            "UPDATE equipment_container SET status = 'decommissioned', deleted_at = ?, updated_at = ? WHERE tenant_id = ? AND id = ? AND deleted_at IS NULL",
+        )
+        .bind(&now)
+        .bind(&now)
+        .bind(tenant_id)
+        .bind(id);
+
+        let rows = self.execute(query).await?;
+        if rows.rows_affected() == 0 {
+            return Err(CoreError::NotFound(format!(
+                "Contêiner '{id}' não encontrado."
+            )));
+        }
+
+        Ok(())
+    }
+
+    async fn find_container_by_id(
+        &self,
+        tenant_id: &str,
+        id: &str,
+    ) -> Result<Option<EquipmentContainer>> {
+        let query = sqlx::query(
+            "SELECT * FROM equipment_container WHERE tenant_id = ? AND id = ? AND deleted_at IS NULL",
+        )
+        .bind(tenant_id)
+        .bind(id);
+
+        let maybe_row = self.fetch_optional(query).await?;
+        match maybe_row {
+            Some(r) => parse_equipment_container_row(&r).map(Some),
+            None => Ok(None),
+        }
+    }
+
+    async fn find_container_by_code(
+        &self,
+        tenant_id: &str,
+        code: &str,
+    ) -> Result<Option<EquipmentContainer>> {
+        let query = sqlx::query(
+            "SELECT * FROM equipment_container WHERE tenant_id = ? AND code = ? AND deleted_at IS NULL",
+        )
+        .bind(tenant_id)
+        .bind(code);
+
+        let maybe_row = self.fetch_optional(query).await?;
+        match maybe_row {
+            Some(r) => parse_equipment_container_row(&r).map(Some),
+            None => Ok(None),
+        }
+    }
+
+    async fn list_containers(
+        &self,
+        tenant_id: &str,
+        warehouse_id: Option<&str>,
+    ) -> Result<Vec<EquipmentContainerWithCount>> {
+        let mut qb = QueryBuilder::<Sqlite>::new(
+            r#"
+            SELECT c.*,
+                   w.name AS warehouse_name,
+                   (SELECT COUNT(*) FROM equipment_unit u WHERE u.tenant_id = c.tenant_id AND u.container_id = c.id AND u.deleted_at IS NULL) AS units_count
+            FROM equipment_container c
+            INNER JOIN warehouse w ON w.tenant_id = c.tenant_id AND w.id = c.current_warehouse_id
+            WHERE c.tenant_id = 
+            "#,
+        );
+        qb.push_bind(tenant_id);
+        qb.push(" AND c.deleted_at IS NULL ");
+
+        if let Some(wid) = warehouse_id {
+            qb.push(" AND c.current_warehouse_id = ").push_bind(wid);
+        }
+
+        qb.push(" ORDER BY c.code ASC ");
+        let query = qb.build();
+        let rows = self.fetch_all(query).await?;
+        let mut list = Vec::with_capacity(rows.len());
+        for row in rows {
+            let container = parse_equipment_container_row(&row)?;
+            let warehouse_name: String = row.get("warehouse_name");
+            let units_count: i64 = row.get("units_count");
+            list.push(EquipmentContainerWithCount {
+                container,
+                warehouse_name,
+                units_count,
+            });
+        }
+        Ok(list)
+    }
+
+    async fn count_container_units(&self, tenant_id: &str, container_id: &str) -> Result<i64> {
+        let query = sqlx::query(
+            "SELECT COUNT(*) AS cnt FROM equipment_unit WHERE tenant_id = ? AND container_id = ? AND deleted_at IS NULL",
+        )
+        .bind(tenant_id)
+        .bind(container_id);
+
+        let row = self.fetch_one(query).await?;
+        Ok(row.get("cnt"))
+    }
+
+    async fn list_container_units(
+        &self,
+        tenant_id: &str,
+        container_id: &str,
+    ) -> Result<Vec<EquipmentUnit>> {
+        let query = sqlx::query(
+            "SELECT * FROM equipment_unit WHERE tenant_id = ? AND container_id = ? AND deleted_at IS NULL ORDER BY patrimony_tag ASC",
+        )
+        .bind(tenant_id)
+        .bind(container_id);
+
+        let rows = self.fetch_all(query).await?;
+        let mut list = Vec::with_capacity(rows.len());
+        for r in rows {
+            list.push(parse_equipment_unit_row(&r)?);
+        }
+        Ok(list)
+    }
+
+    async fn set_unit_container(
+        &self,
+        tenant_id: &str,
+        unit_id: &str,
+        container_id: Option<&str>,
+    ) -> Result<()> {
+        let now = Utc::now().to_rfc3339();
+        let query = sqlx::query(
+            "UPDATE equipment_unit SET container_id = ?, updated_at = ? WHERE tenant_id = ? AND id = ? AND deleted_at IS NULL",
+        )
+        .bind(container_id)
+        .bind(&now)
+        .bind(tenant_id)
+        .bind(unit_id);
+
+        let rows = self.execute(query).await?;
+        if rows.rows_affected() == 0 {
+            return Err(CoreError::NotFound(format!(
+                "Unidade '{unit_id}' não encontrada."
+            )));
+        }
+        Ok(())
+    }
+
+    async fn transfer_container_and_units(
+        &self,
+        tenant_id: &str,
+        container_id: &str,
+        to_warehouse_id: &str,
+        movements: &[StockMovement],
+    ) -> Result<()> {
+        let now = Utc::now().to_rfc3339();
+
+        let q_cont = sqlx::query(
+            "UPDATE equipment_container SET current_warehouse_id = ?, updated_at = ? WHERE tenant_id = ? AND id = ? AND deleted_at IS NULL",
+        )
+        .bind(to_warehouse_id)
+        .bind(&now)
+        .bind(tenant_id)
+        .bind(container_id);
+        self.execute(q_cont).await?;
+
+        let q_units = sqlx::query(
+            "UPDATE equipment_unit SET warehouse_id = ?, updated_at = ? WHERE tenant_id = ? AND container_id = ? AND deleted_at IS NULL",
+        )
+        .bind(to_warehouse_id)
+        .bind(&now)
+        .bind(tenant_id)
+        .bind(container_id);
+        self.execute(q_units).await?;
+
+        for m in movements {
+            self.record_stock_movement(m).await?;
+        }
+
+        Ok(())
+    }
+
+    // ==========================================
+    // 7. LABEL TEMPLATES
+    // ==========================================
+
+    async fn create_label_template(&self, template: &LabelTemplate) -> Result<()> {
+        let layout_fields_json = serde_json::to_string(&template.layout_fields).map_err(|e| {
+            CoreError::Validation(format!("Falha ao serializar campos de layout: {e}"))
+        })?;
+        let query = sqlx::query(
+            r#"
+            INSERT INTO label_template (
+                id, tenant_id, name, description, media_type, width_mm, height_mm, columns, rows,
+                horizontal_pitch_mm, vertical_pitch_mm, top_margin_mm, left_margin_mm,
+                include_barcode, barcode_type, include_qr, include_logo, include_model_name,
+                include_serial_number, layout_fields_json, is_default, active, created_at, updated_at, deleted_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            "#,
+        )
+        .bind(&template.id)
+        .bind(&template.tenant_id)
+        .bind(&template.name)
+        .bind(&template.description)
+        .bind(template.media_type.as_str())
+        .bind(template.width_mm)
+        .bind(template.height_mm)
+        .bind(template.columns)
+        .bind(template.rows)
+        .bind(template.horizontal_pitch_mm)
+        .bind(template.vertical_pitch_mm)
+        .bind(template.top_margin_mm)
+        .bind(template.left_margin_mm)
+        .bind(if template.include_barcode { 1i64 } else { 0i64 })
+        .bind(template.barcode_type.as_str())
+        .bind(if template.include_qr { 1i64 } else { 0i64 })
+        .bind(if template.include_logo { 1i64 } else { 0i64 })
+        .bind(if template.include_model_name { 1i64 } else { 0i64 })
+        .bind(if template.include_serial_number { 1i64 } else { 0i64 })
+        .bind(&layout_fields_json)
+        .bind(if template.is_default { 1i64 } else { 0i64 })
+        .bind(if template.active { 1i64 } else { 0i64 })
+        .bind(&template.created_at)
+        .bind(&template.updated_at)
+        .bind(&template.deleted_at);
+
+        self.execute(query).await.map(|_| ())
+    }
+
+    async fn update_label_template(&self, template: &LabelTemplate) -> Result<()> {
+        let layout_fields_json = serde_json::to_string(&template.layout_fields).map_err(|e| {
+            CoreError::Validation(format!("Falha ao serializar campos de layout: {e}"))
+        })?;
+        let query = sqlx::query(
+            r#"
+            UPDATE label_template
+            SET name = ?, description = ?, media_type = ?, width_mm = ?, height_mm = ?, columns = ?, rows = ?,
+                horizontal_pitch_mm = ?, vertical_pitch_mm = ?, top_margin_mm = ?, left_margin_mm = ?,
+                include_barcode = ?, barcode_type = ?, include_qr = ?, include_logo = ?,
+                include_model_name = ?, include_serial_number = ?, layout_fields_json = ?, is_default = ?, active = ?, updated_at = ?
+            WHERE tenant_id = ? AND id = ? AND deleted_at IS NULL
+            "#,
+        )
+        .bind(&template.name)
+        .bind(&template.description)
+        .bind(template.media_type.as_str())
+        .bind(template.width_mm)
+        .bind(template.height_mm)
+        .bind(template.columns)
+        .bind(template.rows)
+        .bind(template.horizontal_pitch_mm)
+        .bind(template.vertical_pitch_mm)
+        .bind(template.top_margin_mm)
+        .bind(template.left_margin_mm)
+        .bind(if template.include_barcode { 1i64 } else { 0i64 })
+        .bind(template.barcode_type.as_str())
+        .bind(if template.include_qr { 1i64 } else { 0i64 })
+        .bind(if template.include_logo { 1i64 } else { 0i64 })
+        .bind(if template.include_model_name { 1i64 } else { 0i64 })
+        .bind(if template.include_serial_number { 1i64 } else { 0i64 })
+        .bind(&layout_fields_json)
+        .bind(if template.is_default { 1i64 } else { 0i64 })
+        .bind(if template.active { 1i64 } else { 0i64 })
+        .bind(&template.updated_at)
+        .bind(&template.tenant_id)
+        .bind(&template.id);
+
+        let rows = self.execute(query).await?;
+        if rows.rows_affected() == 0 {
+            return Err(CoreError::NotFound(format!(
+                "Template de etiqueta '{}' não encontrado.",
+                template.id
+            )));
+        }
+        Ok(())
+    }
+
+    async fn delete_label_template(&self, tenant_id: &str, id: &str) -> Result<()> {
+        let now = Utc::now().to_rfc3339();
+        let query = sqlx::query("UPDATE label_template SET deleted_at = ?, updated_at = ? WHERE tenant_id = ? AND id = ? AND deleted_at IS NULL")
+            .bind(&now)
+            .bind(&now)
+            .bind(tenant_id)
+            .bind(id);
+        let rows = self.execute(query).await?;
+        if rows.rows_affected() == 0 {
+            return Err(CoreError::NotFound(format!(
+                "Template de etiqueta '{id}' não encontrado."
+            )));
+        }
+        Ok(())
+    }
+
+    async fn find_label_template_by_id(
+        &self,
+        tenant_id: &str,
+        id: &str,
+    ) -> Result<Option<LabelTemplate>> {
+        let query = sqlx::query(
+            "SELECT * FROM label_template WHERE tenant_id = ? AND id = ? AND deleted_at IS NULL",
+        )
+        .bind(tenant_id)
+        .bind(id);
+
+        let maybe_row = self.fetch_optional(query).await?;
+        match maybe_row {
+            Some(r) => parse_label_template_row(&r).map(Some),
+            None => Ok(None),
+        }
+    }
+
+    async fn get_default_label_template(&self, tenant_id: &str) -> Result<Option<LabelTemplate>> {
+        let query =
+            sqlx::query("SELECT * FROM label_template WHERE tenant_id = ? AND is_default = 1 AND deleted_at IS NULL LIMIT 1")
+                .bind(tenant_id);
+
+        let maybe_row = self.fetch_optional(query).await?;
+        match maybe_row {
+            Some(r) => parse_label_template_row(&r).map(Some),
+            None => Ok(None),
+        }
+    }
+
+    async fn list_label_templates(&self, tenant_id: &str) -> Result<Vec<LabelTemplate>> {
+        let query = sqlx::query(
+            "SELECT * FROM label_template WHERE tenant_id = ? AND deleted_at IS NULL ORDER BY is_default DESC, name ASC",
+        )
+        .bind(tenant_id);
+
+        let rows = self.fetch_all(query).await?;
+        let mut list = Vec::with_capacity(rows.len());
+        for r in rows {
+            list.push(parse_label_template_row(&r)?);
+        }
+        Ok(list)
+    }
+
+    // ==========================================
+    // 8. LABEL PRINT LOGS
+    // ==========================================
+
+    async fn count_existing_units_by_ids(
+        &self,
+        tenant_id: &str,
+        unit_ids: &[String],
+    ) -> Result<i64> {
+        if unit_ids.is_empty() {
+            return Ok(0);
+        }
+        let mut qb = QueryBuilder::<Sqlite>::new(
+            "SELECT COUNT(*) AS cnt FROM equipment_unit WHERE tenant_id = ",
+        );
+        qb.push_bind(tenant_id);
+        qb.push(" AND deleted_at IS NULL AND id IN (");
+        {
+            let mut separated = qb.separated(", ");
+            for uid in unit_ids {
+                separated.push_bind(uid);
+            }
+        }
+        qb.push(")");
+
+        let row = self.fetch_one(qb.build()).await?;
+        Ok(row.get("cnt"))
+    }
+
+    async fn record_label_print_log(&self, log: &LabelPrintLog) -> Result<()> {
+        let query = sqlx::query(
+            r#"
+            INSERT INTO label_print_log (
+                id, tenant_id, template_id, unit_ids_json, batch_id, reprint_of,
+                total_printed, printed_by, printed_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            "#,
+        )
+        .bind(&log.id)
+        .bind(&log.tenant_id)
+        .bind(&log.template_id)
+        .bind(&log.unit_ids_json)
+        .bind(&log.batch_id)
+        .bind(&log.reprint_of)
+        .bind(log.total_printed)
+        .bind(&log.printed_by)
+        .bind(&log.printed_at);
+
+        self.execute(query).await.map(|_| ())
+    }
+
+    async fn find_label_print_log_by_id(
+        &self,
+        tenant_id: &str,
+        id: &str,
+    ) -> Result<Option<LabelPrintLog>> {
+        let query = sqlx::query("SELECT * FROM label_print_log WHERE tenant_id = ? AND id = ?")
+            .bind(tenant_id)
+            .bind(id);
+        let maybe_row = self.fetch_optional(query).await?;
+        match maybe_row {
+            Some(r) => parse_label_print_log_row(&r).map(Some),
+            None => Ok(None),
+        }
+    }
+
+    async fn list_label_print_logs(
+        &self,
+        tenant_id: &str,
+        limit: usize,
+    ) -> Result<Vec<LabelPrintLog>> {
+        let lim = limit.clamp(1, 200) as i64;
+        let query = sqlx::query(
+            "SELECT * FROM label_print_log WHERE tenant_id = ? ORDER BY printed_at DESC LIMIT ?",
+        )
+        .bind(tenant_id)
+        .bind(lim);
+
+        let rows = self.fetch_all(query).await?;
+        let mut list = Vec::with_capacity(rows.len());
+        for r in rows {
+            list.push(parse_label_print_log_row(&r)?);
         }
         Ok(list)
     }

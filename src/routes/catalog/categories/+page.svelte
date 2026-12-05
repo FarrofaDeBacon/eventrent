@@ -4,16 +4,19 @@
   import {
     appSession,
     getCatalogRepository,
+    getInventoryRepository,
     hasPermission,
     PERMISSIONS,
     type AttributeDataType,
     type EquipmentCategoryTreeItem,
     type InheritedAttributeDefinition,
+    type PreviewNextLabelCodeResult,
   } from "$lib/data";
   import { Button } from "$lib/ui/button";
   import { Input } from "$lib/ui/input";
 
   const repo = getCatalogRepository();
+  const invRepo = getInventoryRepository();
   let canManage = $derived(
     hasPermission(appSession.session, PERMISSIONS.CATALOG_MANAGE),
   );
@@ -31,7 +34,16 @@
   let catName = $state("");
   let catDescription = $state("");
   let catSortOrder = $state("0");
+  let catLabelCode = $state("");
+  let catLabelPattern = $state("");
   let savingCat = $state(false);
+
+  // Edit label scheme of selected category
+  let editCatLabelCode = $state("");
+  let editCatLabelPattern = $state("");
+  let savingCatLabel = $state(false);
+  let catLabelPreview = $state<PreviewNextLabelCodeResult | null>(null);
+  let catLabelPreviewError = $state<string | null>(null);
 
   // New attribute definition form
   let attrKey = $state("");
@@ -99,6 +111,76 @@
     }
   }
 
+  $effect(() => {
+    const item = selectedItem;
+    if (item) {
+      editCatLabelCode = item.category.label_code ?? "";
+      editCatLabelPattern = item.category.label_pattern ?? "";
+    } else {
+      editCatLabelCode = "";
+      editCatLabelPattern = "";
+    }
+  });
+
+  $effect(() => {
+    const item = selectedItem;
+    const code = editCatLabelCode.trim().toUpperCase();
+    const pattern = editCatLabelPattern.trim();
+    if (!item) {
+      catLabelPreview = null;
+      catLabelPreviewError = null;
+      return;
+    }
+    let cancelled = false;
+    invRepo
+      .previewNextLabelCode({
+        category_id: item.category.id,
+        pattern: pattern || null,
+        category_code_override: code || null,
+      })
+      .then((res) => {
+        if (!cancelled) {
+          catLabelPreview = res;
+          catLabelPreviewError = null;
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          catLabelPreview = null;
+          catLabelPreviewError =
+            err instanceof Error ? err.message : String(err);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  });
+
+  async function handleSaveCategoryLabelScheme(e: SubmitEvent) {
+    e.preventDefault();
+    if (!canManage || !selectedItem || savingCatLabel) return;
+    savingCatLabel = true;
+    try {
+      const cat = selectedItem.category;
+      await repo.updateCategory(cat.id, {
+        parent_id: cat.parent_id,
+        name: cat.name,
+        description: cat.description,
+        sort_order: cat.sort_order,
+        label_code: editCatLabelCode.trim().toUpperCase() || null,
+        label_pattern: editCatLabelPattern.trim() || null,
+        active: cat.active,
+        expected_updated_at: cat.updated_at,
+      });
+      toast.success("Esquema de etiqueta da categoria salvo.");
+      await refreshTree(cat.id);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err));
+    } finally {
+      savingCatLabel = false;
+    }
+  }
+
   async function handleCreateCategory(e: SubmitEvent) {
     e.preventDefault();
     if (!canManage) return;
@@ -109,12 +191,16 @@
         name: catName.trim(),
         description: catDescription.trim() || null,
         sort_order: Number.parseInt(catSortOrder, 10) || 0,
+        label_code: catLabelCode.trim().toUpperCase() || null,
+        label_pattern: catLabelPattern.trim() || null,
         active: true,
       });
       toast.success(`Categoria '${created.name}' criada.`);
       catName = "";
       catDescription = "";
       catSortOrder = "0";
+      catLabelCode = "";
+      catLabelPattern = "";
       showCategoryForm = false;
       await refreshTree(created.id);
     } catch (err) {
@@ -278,6 +364,32 @@
             placeholder="Descrição opcional"
           />
         </div>
+        <div class="space-y-1.5">
+          <label
+            class="text-sm font-medium text-foreground"
+            for="cat-label-code">Código curto de etiqueta</label
+          >
+          <Input
+            id="cat-label-code"
+            data-testid="input-new-cat-label-code"
+            bind:value={catLabelCode}
+            maxlength={8}
+            placeholder="Ex.: ILUM"
+          />
+        </div>
+        <div class="space-y-1.5 md:col-span-2">
+          <label
+            class="text-sm font-medium text-foreground"
+            for="cat-label-pattern"
+            >Padrão de etiqueta da categoria (opcional)</label
+          >
+          <Input
+            id="cat-label-pattern"
+            data-testid="input-new-cat-label-pattern"
+            bind:value={catLabelPattern}
+            placeholder="Ex.: {'{CAT}'}-{'{SEQ:4}'}"
+          />
+        </div>
       </div>
       <div class="flex justify-end gap-2">
         <Button
@@ -372,6 +484,90 @@
             ancestrais.
           </p>
         </div>
+
+        <!-- Esquema de Etiquetas da Categoria -->
+        <form
+          onsubmit={handleSaveCategoryLabelScheme}
+          class="rounded-lg border border-border bg-muted/20 p-4 space-y-3"
+          data-testid="form-category-label-scheme"
+        >
+          <div>
+            <h3 class="text-sm font-semibold text-foreground">
+              Etiqueta e Patrimônio da Categoria
+            </h3>
+            <p class="text-xs text-muted-foreground">
+              Define o token <code>{"{CAT}"}</code> (1 a 8 caracteres A-Z/0-9) e o
+              padrão herdado por modelos desta categoria.
+            </p>
+          </div>
+          <div class="grid gap-3 sm:grid-cols-3">
+            <div class="space-y-1">
+              <label
+                for="edit-cat-label-code"
+                class="text-xs font-medium text-foreground"
+              >
+                Código curto ({"{CAT}"})
+              </label>
+              <Input
+                id="edit-cat-label-code"
+                data-testid="input-edit-cat-label-code"
+                bind:value={editCatLabelCode}
+                maxlength={8}
+                disabled={!canManage}
+                placeholder="Ex.: ILUM"
+              />
+            </div>
+            <div class="space-y-1 sm:col-span-2">
+              <label
+                for="edit-cat-label-pattern"
+                class="text-xs font-medium text-foreground"
+              >
+                Padrão de etiqueta (opcional)
+              </label>
+              <Input
+                id="edit-cat-label-pattern"
+                data-testid="input-edit-cat-label-pattern"
+                bind:value={editCatLabelPattern}
+                disabled={!canManage}
+                placeholder="Ex.: {'{CAT}'}-{'{SEQ:4}'} (vazio = herda padrão global)"
+              />
+            </div>
+          </div>
+
+          {#if catLabelPreviewError}
+            <p
+              class="text-xs text-destructive"
+              data-testid="cat-label-preview-error"
+            >
+              {catLabelPreviewError}
+            </p>
+          {:else if catLabelPreview}
+            <p class="text-xs text-muted-foreground">
+              Próxima etiqueta estimada:
+              <code
+                class="ml-1 font-mono font-semibold text-primary"
+                data-testid="cat-label-preview-code"
+                >{catLabelPreview.next_code}</code
+              >
+              (padrão: <code>{catLabelPreview.resolved_pattern}</code>)
+            </p>
+          {/if}
+
+          {#if canManage}
+            <div class="flex justify-end">
+              <Button
+                type="submit"
+                size="sm"
+                disabled={savingCatLabel}
+                data-testid="btn-save-cat-label-scheme"
+              >
+                {savingCatLabel
+                  ? "Salvando..."
+                  : "Salvar etiqueta da categoria"}
+              </Button>
+            </div>
+          {/if}
+        </form>
 
         <div class="space-y-2">
           {#if effectiveAttrs.length === 0}

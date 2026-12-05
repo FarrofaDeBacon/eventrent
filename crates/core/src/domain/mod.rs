@@ -6,6 +6,7 @@ pub mod config;
 pub mod customer;
 pub mod document;
 pub mod inventory;
+pub mod labels;
 pub mod media;
 pub mod permission;
 pub mod role;
@@ -34,6 +35,7 @@ pub use document::{
     DocumentNumber, DocumentType,
 };
 pub use inventory::*;
+pub use labels::*;
 pub use permission::*;
 pub use role::{Role, RoleWithPermissions};
 pub use settings::{

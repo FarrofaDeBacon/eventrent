@@ -33,6 +33,8 @@ fn parse_category_row(row: &sqlx::sqlite::SqliteRow) -> EquipmentCategory {
         name_normalized: row.get("name_normalized"),
         description: row.get("description"),
         sort_order: row.get("sort_order"),
+        label_code: row.get("label_code"),
+        label_pattern: row.get("label_pattern"),
         active: row.get::<i64, _>("active") != 0,
         created_at: row.get("created_at"),
         updated_at: row.get("updated_at"),
@@ -104,6 +106,8 @@ fn parse_model_row(row: &sqlx::sqlite::SqliteRow) -> Result<EquipmentModel> {
         daily_rate_cents: row.get("daily_rate_cents"),
         replacement_value_cents: row.get("replacement_value_cents"),
         cost_price_cents: row.get("cost_price_cents"),
+        label_code: row.get("label_code"),
+        label_pattern: row.get("label_pattern"),
         active: row.get::<i64, _>("active") != 0,
         search_text: row.get("search_text"),
         created_at: row.get("created_at"),
@@ -261,7 +265,7 @@ impl CatalogStore for SqliteStore {
         let rows = if include_inactive {
             self.fetch_all(
                 sqlx::query(
-                    "SELECT id, tenant_id, parent_id, name, name_normalized, description, sort_order, active, created_at, updated_at, deleted_at, created_by
+                    "SELECT id, tenant_id, parent_id, name, name_normalized, description, sort_order, label_code, label_pattern, active, created_at, updated_at, deleted_at, created_by
                      FROM equipment_category WHERE tenant_id = ? AND deleted_at IS NULL
                      ORDER BY sort_order ASC, name_normalized ASC",
                 )
@@ -271,7 +275,7 @@ impl CatalogStore for SqliteStore {
         } else {
             self.fetch_all(
                 sqlx::query(
-                    "SELECT id, tenant_id, parent_id, name, name_normalized, description, sort_order, active, created_at, updated_at, deleted_at, created_by
+                    "SELECT id, tenant_id, parent_id, name, name_normalized, description, sort_order, label_code, label_pattern, active, created_at, updated_at, deleted_at, created_by
                      FROM equipment_category WHERE tenant_id = ? AND deleted_at IS NULL AND active = 1
                      ORDER BY sort_order ASC, name_normalized ASC",
                 )
@@ -290,7 +294,7 @@ impl CatalogStore for SqliteStore {
         let row = self
             .fetch_optional(
                 sqlx::query(
-                    "SELECT id, tenant_id, parent_id, name, name_normalized, description, sort_order, active, created_at, updated_at, deleted_at, created_by
+                    "SELECT id, tenant_id, parent_id, name, name_normalized, description, sort_order, label_code, label_pattern, active, created_at, updated_at, deleted_at, created_by
                      FROM equipment_category WHERE tenant_id = ? AND id = ? AND deleted_at IS NULL",
                 )
                 .bind(tenant_id)
@@ -310,7 +314,7 @@ impl CatalogStore for SqliteStore {
         let row = self
             .fetch_optional(
                 sqlx::query(
-                    "SELECT id, tenant_id, parent_id, name, name_normalized, description, sort_order, active, created_at, updated_at, deleted_at, created_by
+                    "SELECT id, tenant_id, parent_id, name, name_normalized, description, sort_order, label_code, label_pattern, active, created_at, updated_at, deleted_at, created_by
                      FROM equipment_category
                      WHERE tenant_id = ? AND COALESCE(parent_id, '') = ? AND name_normalized = ? AND deleted_at IS NULL",
                 )
@@ -325,8 +329,8 @@ impl CatalogStore for SqliteStore {
     async fn create_category(&self, category: &EquipmentCategory) -> Result<()> {
         self.execute(
             sqlx::query(
-                "INSERT INTO equipment_category (id, tenant_id, parent_id, name, name_normalized, description, sort_order, active, created_at, updated_at, deleted_at, created_by)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO equipment_category (id, tenant_id, parent_id, name, name_normalized, description, sort_order, label_code, label_pattern, active, created_at, updated_at, deleted_at, created_by)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             )
             .bind(&category.id)
             .bind(&category.tenant_id)
@@ -335,6 +339,8 @@ impl CatalogStore for SqliteStore {
             .bind(&category.name_normalized)
             .bind(&category.description)
             .bind(category.sort_order)
+            .bind(&category.label_code)
+            .bind(&category.label_pattern)
             .bind(if category.active { 1 } else { 0 })
             .bind(&category.created_at)
             .bind(&category.updated_at)
@@ -349,7 +355,7 @@ impl CatalogStore for SqliteStore {
         self.execute(
             sqlx::query(
                 "UPDATE equipment_category
-                 SET parent_id = ?, name = ?, name_normalized = ?, description = ?, sort_order = ?, active = ?, updated_at = ?
+                 SET parent_id = ?, name = ?, name_normalized = ?, description = ?, sort_order = ?, label_code = ?, label_pattern = ?, active = ?, updated_at = ?
                  WHERE tenant_id = ? AND id = ? AND deleted_at IS NULL",
             )
             .bind(&category.parent_id)
@@ -357,6 +363,8 @@ impl CatalogStore for SqliteStore {
             .bind(&category.name_normalized)
             .bind(&category.description)
             .bind(category.sort_order)
+            .bind(&category.label_code)
+            .bind(&category.label_pattern)
             .bind(if category.active { 1 } else { 0 })
             .bind(&category.updated_at)
             .bind(&category.tenant_id)
@@ -717,6 +725,7 @@ impl CatalogStore for SqliteStore {
                     m.weight_kg, m.length_cm, m.width_cm, m.height_cm, m.power_watts,
                     m.voltage, m.amperage, m.requires_case, m.units_per_case,
                     m.daily_rate_cents, m.replacement_value_cents, m.cost_price_cents,
+                    m.label_code, m.label_pattern,
                     m.active, m.search_text, m.created_at, m.updated_at, m.deleted_at, m.created_by,
                     c.name AS category_name, b.name AS brand_name,
                     COALESCE(ma.thumb_blob_id, ma.blob_id) AS primary_thumb_blob_id,
@@ -810,6 +819,7 @@ impl CatalogStore for SqliteStore {
                             weight_kg, length_cm, width_cm, height_cm, power_watts,
                             voltage, amperage, requires_case, units_per_case,
                             daily_rate_cents, replacement_value_cents, cost_price_cents,
+                            label_code, label_pattern,
                             active, search_text, created_at, updated_at, deleted_at, created_by
                      FROM equipment_model
                      WHERE tenant_id = ? AND id = ? AND deleted_at IS NULL",
@@ -855,8 +865,9 @@ impl CatalogStore for SqliteStore {
                     control_mode, weight_kg, length_cm, width_cm, height_cm, power_watts,
                     voltage, amperage, requires_case, units_per_case,
                     daily_rate_cents, replacement_value_cents, cost_price_cents,
+                    label_code, label_pattern,
                     active, search_text, created_at, updated_at, deleted_at, created_by
-                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             )
             .bind(&model.id)
             .bind(&model.tenant_id)
@@ -884,6 +895,8 @@ impl CatalogStore for SqliteStore {
             .bind(model.daily_rate_cents)
             .bind(model.replacement_value_cents)
             .bind(model.cost_price_cents)
+            .bind(&model.label_code)
+            .bind(&model.label_pattern)
             .bind(if model.active { 1 } else { 0 })
             .bind(&model.search_text)
             .bind(&model.created_at)
@@ -934,6 +947,7 @@ impl CatalogStore for SqliteStore {
                     power_watts = ?, voltage = ?, amperage = ?,
                     requires_case = ?, units_per_case = ?,
                     daily_rate_cents = ?, replacement_value_cents = ?, cost_price_cents = ?,
+                    label_code = ?, label_pattern = ?,
                     active = ?, search_text = ?, updated_at = ?
                  WHERE tenant_id = ? AND id = ? AND deleted_at IS NULL",
             )
@@ -961,6 +975,8 @@ impl CatalogStore for SqliteStore {
             .bind(model.daily_rate_cents)
             .bind(model.replacement_value_cents)
             .bind(model.cost_price_cents)
+            .bind(&model.label_code)
+            .bind(&model.label_pattern)
             .bind(if model.active { 1 } else { 0 })
             .bind(&model.search_text)
             .bind(&model.updated_at)
@@ -1101,6 +1117,7 @@ impl CatalogStore for SqliteStore {
                             weight_kg, length_cm, width_cm, height_cm, power_watts,
                             voltage, amperage, requires_case, units_per_case,
                             daily_rate_cents, replacement_value_cents, cost_price_cents,
+                            label_code, label_pattern,
                             active, search_text, created_at, updated_at, deleted_at, created_by
                      FROM equipment_model
                      WHERE tenant_id = ? AND brand_id = ? AND deleted_at IS NULL",
@@ -1125,6 +1142,7 @@ impl CatalogStore for SqliteStore {
                             weight_kg, length_cm, width_cm, height_cm, power_watts,
                             voltage, amperage, requires_case, units_per_case,
                             daily_rate_cents, replacement_value_cents, cost_price_cents,
+                            label_code, label_pattern,
                             active, search_text, created_at, updated_at, deleted_at, created_by
                      FROM equipment_model
                      WHERE tenant_id = ? AND category_id = ? AND deleted_at IS NULL",
@@ -1168,6 +1186,7 @@ impl CatalogStore for SqliteStore {
                             weight_kg, length_cm, width_cm, height_cm, power_watts,
                             voltage, amperage, requires_case, units_per_case,
                             daily_rate_cents, replacement_value_cents, cost_price_cents,
+                            label_code, label_pattern,
                             active, search_text, created_at, updated_at, deleted_at, created_by
                      FROM equipment_model
                      WHERE tenant_id = ? AND sku_normalized = ? AND deleted_at IS NULL",
@@ -1193,6 +1212,7 @@ impl CatalogStore for SqliteStore {
                             weight_kg, length_cm, width_cm, height_cm, power_watts,
                             voltage, amperage, requires_case, units_per_case,
                             daily_rate_cents, replacement_value_cents, cost_price_cents,
+                            label_code, label_pattern,
                             active, search_text, created_at, updated_at, deleted_at, created_by
                      FROM equipment_model
                      WHERE tenant_id = ? AND brand_id = ? AND model_code_normalized = ? AND deleted_at IS NULL",

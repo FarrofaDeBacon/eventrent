@@ -27,6 +27,7 @@ Este documento estabelece as diretrizes arquiteturais, de qualidade de código, 
   - `src-tauri`: Wrapper fino da aplicação Tauri 2; monta `CoreServices` com `Arc<dyn ...>` no `AppState` e expõe comandos IPC finos.
 - **Banco de Dados**: SQLite local (modo Local) em `crates/store-sqlite` e PostgreSQL (modo Nuvem, Fase 2.5), validados pela suíte genérica de testes de contrato (`run_store_contract_suite`).
 - **Gerenciador de Pacotes**: `pnpm`. Multiplataforma (Windows prioritário, compatível com Linux e macOS).
+- **Código de Barras e QR Code**: Crate Rust `qrcode` (ADR-0020) para geração vetorial SVG de QR codes nativos offline; Code 128 em TypeScript puro sem dependências externas.
 
 > **Proibição**: Nenhuma dependência externa à lista acima pode ser adicionada sem um ADR formal aprovado em `docs/decisions/`.
 
@@ -163,3 +164,19 @@ Ao iniciar a **Fase 2N (Kits e Composição de Equipamentos)**, seguir estritame
    - [ ] Tela de composição de kits com busca visual de modelos.
    - [ ] Validações dinâmicas de itens repetidos ou circulares.
    - [ ] `pnpm verify` 100% verde antes de cada commit.
+
+---
+
+## 7. Diretrizes da Fase 2E: Lotes, Etiquetas e Contêineres (ADR-0019 e ADR-0020)
+
+Para a **Fase 2E (Lotes, Etiquetas e Contêineres)**:
+
+1. **Esquema Paramétrico e Contadores (Nível 1 & 2)**:
+   - Migração `0012_labels_and_batches.sql` adicionando colunas `label_code` e `label_pattern` em `equipment_category` e `equipment_model`.
+   - Criação da tabela segmentada `patrimony_counter` e operações atômicas `reserve_patrimony_block` com rollback transacional completo.
+   - Tabelas `unit_batch`, `equipment_container`, `label_template` e `label_print_log`.
+2. **Simbologia e Impressão (Nível 3 & 4)**:
+   - QR Code em SVG via crate `qrcode` no Rust.
+   - Code 128 (Subconjunto B) em TypeScript puro com checksum módulo 103 e quiet zone de 10x.
+   - Suporte aos presets de bobina (`50x30 mm`, `100x50 mm`) e folha A4 (`Pimaco 6180`, `Pimaco 6182`).
+   - Zero cores hardcoded e 100% de cobertura nos 14 passos do `pnpm verify`.

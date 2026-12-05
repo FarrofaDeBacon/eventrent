@@ -1,0 +1,22 @@
+{
+  "command": "preview_batch_units",
+  "is_public": false,
+  "has_return_value": true,
+  "sample_output": {
+    "container_preview": null,
+    "counter_key": "ILU-2026",
+    "current_seq": 0,
+    "resolved_pattern": "{CAT}-{ANO}-{SEQ:4}",
+    "tags": [
+      {
+        "patrimony_tag": "ILU-2026-0001",
+        "sequence_number": 1
+      }
+    ]
+  },
+  "sample_errors": {
+    "Forbidden": "Permissão negada: requer 'recurso:acao'",
+    "NotFound": "Registro não encontrado: O identificador solicitado não existe.",
+    "Unauthorized": "Não autenticado: Sessão ausente, inválida ou expirada."
+  }
+}
