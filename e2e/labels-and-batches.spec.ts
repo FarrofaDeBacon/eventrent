@@ -98,7 +98,7 @@ test.describe("Fluxo E2E — Lotes de Tombamento, Contêineres e Impressão de E
     await qtyInput.fill("4");
 
     const patternInput = page.getByTestId("input-batch-pattern");
-    await patternInput.fill("{CAT}-{ANO}-{SEQ:4}");
+    await patternInput.fill("{PREFIXO}-{ANO}-{SEQ:4}");
 
     const invoiceInput = page.getByTestId("input-batch-invoice");
     await invoiceInput.fill("NF-10492");
@@ -229,5 +229,179 @@ test.describe("Fluxo E2E — Lotes de Tombamento, Contêineres e Impressão de E
     // Após confirmar explicitamente, o log é gravado e exibido na tabela
     await page.getByTestId("btn-confirm-print-log").click();
     await expect(page.getByTestId("table-print-logs")).toBeVisible();
+  });
+
+  test("R4 — configura esquemas por categoria (ILUM-0001) e modelo (PLI-0001), cria lote de 100 unidades em 10 cases e pré-visualiza impressão", async ({
+    page,
+  }) => {
+    // 1. Setup inicial
+    await page.goto("/");
+    await expect(page).toHaveURL(/\/setup$/);
+
+    await page.getByLabel("Nome da sua Empresa").fill("PalcoLuz Locação");
+    await page.getByLabel("Seu Nome Completo").fill("Marina Operações");
+    await page.getByLabel("E-mail de Acesso").fill("marina@palcoluz.com.br");
+    await page
+      .getByLabel("Senha de Acesso (mínimo 8 caracteres)")
+      .fill("PalcoLuz#2026");
+
+    await page
+      .getByRole("button", { name: "Concluir Configuração Inicial" })
+      .click();
+    await page
+      .getByLabel(
+        "Anotei e guardei minha Chave de Recuperação em um local seguro",
+      )
+      .check();
+    await page.getByRole("button", { name: "Entrar no Sistema" }).click();
+    await expect(page).toHaveURL(/\/$/);
+
+    // 2. Configurações > Etiquetas (/settings/labels)
+    await page.getByRole("link", { name: "Etiquetas", exact: true }).click();
+    await expect(page).toHaveURL(/\/settings\/labels$/);
+
+    // Padrão inicial EQ000001
+    await expect(page.getByTestId("label-preview-next-code")).toHaveText(
+      "EQ000001",
+    );
+
+    // Erro claro quando usa {CAT} sem código curto informado
+    await page.getByTestId("input-label-default-pattern").fill("{CAT}-{SEQ:4}");
+    await expect(page.getByTestId("label-preview-error")).toBeVisible();
+    await expect(page.getByTestId("label-preview-error")).toContainText(
+      "{CAT}",
+    );
+
+    // Simular {CAT} = ILUM -> ILUM-0001
+    await page.getByTestId("input-preview-sample-cat").fill("ILUM");
+    await expect(page.getByTestId("label-preview-next-code")).toHaveText(
+      "ILUM-0001",
+    );
+
+    // Salvar padrão global com prefixo próprio EVR-{SEQ:4}
+    await page
+      .getByTestId("input-label-default-pattern")
+      .fill("{PREFIXO}-{SEQ:4}");
+    await page.getByTestId("input-label-default-prefix").fill("EVR");
+    await expect(page.getByTestId("label-preview-next-code")).toHaveText(
+      "EVR-0001",
+    );
+    await page.getByTestId("btn-save-label-settings").click();
+    await expect(
+      page.getByText("Configurações globais de etiquetas salvas com sucesso."),
+    ).toBeVisible();
+
+    // Criar modelo de etiqueta (lista fechada) e definir como padrão
+    await page.getByTestId("btn-new-label-template").click();
+    await page.getByTestId("input-tpl-name").fill("Rolo Térmico 50x30 Padrão");
+    await page.getByTestId("btn-save-label-template").click();
+    await expect(page.getByTestId("label-templates-list")).toContainText(
+      "Rolo Térmico 50x30 Padrão",
+    );
+
+    // 3. Catálogo > Categorias: criar categoria Iluminação com ILUM e {CAT}-{SEQ:4} -> ILUM-0001
+    await page.getByRole("link", { name: "Equipamentos", exact: true }).click();
+    await expect(page).toHaveURL(/\/catalog$/);
+    await page.getByRole("link", { name: "Categorias e Atributos" }).click();
+    await expect(page).toHaveURL(/\/catalog\/categories$/);
+
+    await page.getByRole("button", { name: "Nova categoria" }).click();
+    await page.getByLabel("Nome *").fill("Iluminação");
+    await page.getByTestId("input-new-cat-label-code").fill("ILUM");
+    await page.getByTestId("input-new-cat-label-pattern").fill("{CAT}-{SEQ:4}");
+    await page.getByRole("button", { name: "Criar categoria" }).click();
+    await expect(page.getByTestId("cat-label-preview-code")).toHaveText(
+      "ILUM-0001",
+    );
+
+    // 4. Catálogo > Novo Modelo: criar Par LED 18x12W com PLI e {MODELO}-{SEQ:4} -> PLI-0001
+    await page.getByLabel("Voltar para catálogo").click();
+    await expect(page).toHaveURL(/\/catalog$/);
+    await page.getByRole("link", { name: "Novo modelo" }).click();
+    await expect(page).toHaveURL(/\/catalog\/new$/);
+
+    await page.getByLabel("Nome do modelo *").fill("Par LED 18x12W");
+    const catSelect = page.getByLabel("Categoria *");
+    const ilumOpt = await catSelect
+      .locator("option")
+      .filter({ hasText: "Iluminação" })
+      .first()
+      .getAttribute("value");
+    expect(ilumOpt).toBeTruthy();
+    await catSelect.selectOption(ilumOpt!);
+
+    await page.getByTestId("input-model-label-code").fill("PLI");
+    await page
+      .getByTestId("input-model-label-pattern")
+      .fill("{MODELO}-{SEQ:4}");
+    await expect(page.getByTestId("model-label-preview-code")).toHaveText(
+      "PLI-0001",
+    );
+
+    await page.getByRole("button", { name: "Salvar modelo" }).click();
+    await expect(page).toHaveURL(/\/catalog\/[a-zA-Z0-9_-]+$/);
+
+    // 5. Entrada em Lote: 100 unidades em 10 cases (10 por case)
+    await page
+      .getByRole("link", { name: "Estoque & Depósitos", exact: true })
+      .click();
+    await page.getByRole("link", { name: "Entrada em Lote" }).click();
+    await expect(page).toHaveURL(/\/inventory\/batch-entry$/);
+
+    const modelSelect = page.getByTestId("select-batch-model");
+    const pliOpt = await modelSelect
+      .locator("option")
+      .filter({ hasText: "Par LED 18x12W" })
+      .first()
+      .getAttribute("value");
+    expect(pliOpt).toBeTruthy();
+    await modelSelect.selectOption(pliOpt!);
+
+    await page.getByTestId("input-batch-quantity").fill("100");
+    await page.getByTestId("radio-cases-auto").check();
+    await page.getByTestId("input-units-per-case").fill("10");
+    await page.getByTestId("input-case-name-prefix").fill("Case Par LED");
+    await page.getByTestId("btn-batch-preview").click();
+
+    // Validar pré-visualização exata "PLI-0001 a PLI-0100 em CASE-0001 a CASE-0010"
+    await expect(
+      page.getByTestId("batch-container-preview-summary"),
+    ).toContainText("PLI-0001 a PLI-0100 em CASE-0001 a CASE-0010");
+
+    // Confirmar tombamento de 100 unidades + 10 cases na mesma transação
+    await page.getByTestId("btn-create-batch").click();
+    await expect(page.getByText("Lote criado com sucesso!")).toBeVisible();
+
+    // Ir direto para a tela de impressão de etiquetas de unidades + cases
+    const printBatchBtn = page.getByTestId("btn-print-batch-labels");
+    await expect(printBatchBtn).toContainText("10 Case(s)");
+    await printBatchBtn.click();
+    await expect(page).toHaveURL(
+      /\/inventory\/labels\?batch_id=.*container_ids=/,
+    );
+
+    // 6. Verificar pré-visualização das 110 etiquetas (100 unidades PLI + 10 cases CASE)
+    const renderedCards = page.getByTestId("rendered-label-card");
+    await expect(renderedCards).toHaveCount(110);
+    await expect(
+      page.locator(
+        '[data-patrimony-tag="PLI-0001"][data-qr-text="ER1:PLI-0001"]',
+      ),
+    ).toBeVisible();
+    await expect(
+      page.locator(
+        '[data-patrimony-tag="PLI-0100"][data-qr-text="ER1:PLI-0100"]',
+      ),
+    ).toBeVisible();
+    await expect(
+      page.locator(
+        '[data-label-kind="container"][data-patrimony-tag="CASE-0001"][data-qr-text="ER1:CASE-0001"]',
+      ),
+    ).toBeVisible();
+    await expect(
+      page.locator(
+        '[data-label-kind="container"][data-patrimony-tag="CASE-0010"][data-qr-text="ER1:CASE-0010"]',
+      ),
+    ).toBeVisible();
   });
 });

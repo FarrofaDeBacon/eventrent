@@ -285,7 +285,7 @@ export function getInventoryRepository(): InventoryRepository {
   if (!cachedInventoryRepository) {
     cachedInventoryRepository = isTauriRuntime()
       ? new TauriInventoryRepository()
-      : new MockInventoryRepository();
+      : new MockInventoryRepository(() => getCatalogRepository());
   }
   return cachedInventoryRepository;
 }

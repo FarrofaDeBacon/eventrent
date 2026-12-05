@@ -1,3 +1,4 @@
+import type { CatalogRepository } from "./catalog-repository";
 import type { InventoryRepository } from "./inventory-repository";
 import type {
   Warehouse,
@@ -40,6 +41,12 @@ import type {
 } from "./schemas/inventory";
 
 export class MockInventoryRepository implements InventoryRepository {
+  private readonly catalogProvider?: () => CatalogRepository;
+
+  constructor(catalogProvider?: () => CatalogRepository) {
+    this.catalogProvider = catalogProvider;
+  }
+
   public warehouses: Warehouse[] = [
     {
       id: "wh_mock_01",
@@ -489,45 +496,136 @@ export class MockInventoryRepository implements InventoryRepository {
   // Unit Batches (Lotes de Tombamento)
   public batches: UnitBatch[] = [];
 
-  private resolveMockPattern(customPattern?: string | null): {
+  private async resolveMockScheme(opts: {
+    patternOverride?: string | null;
+    prefixOverride?: string | null;
+    categoryId?: string | null;
+    modelId?: string | null;
+    categoryCodeOverride?: string | null;
+    modelCodeOverride?: string | null;
+  }): Promise<{
     pattern: string;
     counterKey: string;
     render: (seq: number) => string;
-  } {
+  }> {
+    let modelPattern: string | null = null;
+    let modelCode: string | null = null;
+    let catId = opts.categoryId?.trim() || null;
+
+    const catalogRepo = this.catalogProvider?.();
+    if (catalogRepo && opts.modelId) {
+      try {
+        const mRes = await catalogRepo.getEquipmentModel(opts.modelId);
+        modelPattern = mRes.model.label_pattern?.trim() || null;
+        modelCode = mRes.model.label_code?.trim().toUpperCase() || null;
+        if (!catId) catId = mRes.model.category_id;
+      } catch {
+        // ignore
+      }
+    }
+
+    let catPattern: string | null = null;
+    let catCode: string | null = null;
+    if (catalogRepo && catId) {
+      try {
+        const tree = await catalogRepo.listCategoriesTree(true);
+        const byId = new Map(tree.map((t) => [t.category.id, t.category]));
+        let cursor: string | null = catId;
+        const visited = new Set<string>();
+        while (cursor && !visited.has(cursor)) {
+          visited.add(cursor);
+          const node = byId.get(cursor);
+          if (!node) break;
+          if (!catPattern && node.label_pattern?.trim()) {
+            catPattern = node.label_pattern.trim();
+          }
+          if (!catCode && node.label_code?.trim()) {
+            catCode = node.label_code.trim().toUpperCase();
+          }
+          if (catPattern && catCode) break;
+          cursor = node.parent_id;
+        }
+      } catch {
+        // ignore
+      }
+    }
+
     const raw = (
-      customPattern?.trim() || this.labelSettings.default_pattern
+      opts.patternOverride?.trim() ||
+      modelPattern ||
+      catPattern ||
+      this.labelSettings.default_pattern
     ).trim();
+
     const match = raw.match(/\{SEQ:(\d+)\}/);
-    const width = match ? Number(match[1]) : 6;
+    if (!match) {
+      throw new Error(
+        "Padrão de etiqueta deve conter exatamente um marcador de sequência {SEQ:N}.",
+      );
+    }
+    const width = Number(match[1]);
+    if (width < 1 || width > 12) {
+      throw new Error("Largura da sequência deve estar entre 1 e 12.");
+    }
+
+    const prefix = (
+      opts.prefixOverride?.trim() || this.labelSettings.default_prefix
+    ).toUpperCase();
+    const resolvedCatCode =
+      opts.categoryCodeOverride?.trim().toUpperCase() || catCode;
+    const resolvedModCode =
+      opts.modelCodeOverride?.trim().toUpperCase() || modelCode;
+
+    if (
+      (raw.includes("{CAT}") || raw.includes("{CATEGORIA}")) &&
+      !resolvedCatCode
+    ) {
+      throw new Error(
+        "O padrão de etiqueta usa {CAT}, mas não há código curto (label_code) definido na categoria.",
+      );
+    }
+    if (
+      (raw.includes("{MODELO}") || raw.includes("{MODEL}")) &&
+      !resolvedModCode
+    ) {
+      throw new Error(
+        "O padrão de etiqueta usa {MODELO}, mas não há código curto (label_code) definido no modelo.",
+      );
+    }
+
     const year = String(new Date().getFullYear());
-    const prefix = this.labelSettings.default_prefix;
     const replaced = raw
       .replaceAll("{PREFIXO}", prefix)
       .replaceAll("{PREFIX}", prefix)
+      .replaceAll("{CAT}", resolvedCatCode ?? "")
+      .replaceAll("{CATEGORIA}", resolvedCatCode ?? "")
+      .replaceAll("{MODELO}", resolvedModCode ?? "")
+      .replaceAll("{MODEL}", resolvedModCode ?? "")
       .replaceAll("{ANO}", year)
       .replaceAll("{YYYY}", year)
       .replaceAll("{YY}", year.slice(-2));
+
     const counterKey =
       replaced
         .replace(/\{SEQ:\d+\}/, "")
         .replace(/^[-_./\s]+|[-_./\s]+$/g, "")
         .toUpperCase() || "GLOBAL";
+
     return {
       pattern: raw,
       counterKey,
       render: (seq: number) =>
-        match
-          ? replaced.replace(/\{SEQ:\d+\}/, String(seq).padStart(width, "0"))
-          : `${prefix}${String(seq).padStart(6, "0")}`,
+        replaced.replace(/\{SEQ:\d+\}/, String(seq).padStart(width, "0")),
     };
   }
 
   async previewBatchUnits(
     input: PreviewBatchUnitsInput,
   ): Promise<PreviewBatchResult> {
-    const { pattern, counterKey, render } = this.resolveMockPattern(
-      input.custom_label_pattern,
-    );
+    const { pattern, counterKey, render } = await this.resolveMockScheme({
+      patternOverride: input.custom_label_pattern,
+      modelId: input.equipment_model_id,
+    });
     const currentSeq = this.counters.get(counterKey) ?? 0;
     const tags = Array.from({ length: input.quantity }, (_, i) => ({
       sequence_number: currentSeq + i + 1,
@@ -585,9 +683,10 @@ export class MockInventoryRepository implements InventoryRepository {
       totalCost !== null ? Math.floor(totalCost / input.quantity) : null;
     const rem = totalCost !== null ? totalCost % input.quantity : 0;
 
-    const { pattern, counterKey, render } = this.resolveMockPattern(
-      input.custom_label_pattern,
-    );
+    const { pattern, counterKey, render } = await this.resolveMockScheme({
+      patternOverride: input.custom_label_pattern,
+      modelId: input.equipment_model_id,
+    });
     const currentSeq = this.counters.get(counterKey) ?? 0;
     this.counters.set(counterKey, currentSeq + input.quantity);
 
@@ -1126,74 +1225,21 @@ export class MockInventoryRepository implements InventoryRepository {
   async previewNextLabelCode(
     input: PreviewNextLabelCodeInput,
   ): Promise<PreviewNextLabelCodeResult> {
-    const resolvedPattern = (
-      input.pattern?.trim() || this.labelSettings.default_pattern
-    ).trim();
-    const match = resolvedPattern.match(/\{SEQ:(\d+)\}/);
-    if (!match) {
-      throw new Error(
-        "Padrão de etiqueta deve conter exatamente um marcador de sequência {SEQ:N}.",
-      );
-    }
-    const seqWidth = Number(match[1]);
-    if (seqWidth < 1 || seqWidth > 12) {
-      throw new Error("Largura da sequência deve estar entre 1 e 12.");
-    }
-    const prefix = (
-      input.prefix?.trim() || this.labelSettings.default_prefix
-    ).toUpperCase();
-    const catCode = input.category_code_override?.trim().toUpperCase() || null;
-    const modCode = input.model_code_override?.trim().toUpperCase() || null;
-
-    if (
-      (resolvedPattern.includes("{CAT}") ||
-        resolvedPattern.includes("{CATEGORIA}")) &&
-      !catCode
-    ) {
-      throw new Error(
-        "O padrão de etiqueta usa {CAT}, mas não há código curto (label_code) definido na categoria.",
-      );
-    }
-    if (
-      (resolvedPattern.includes("{MODELO}") ||
-        resolvedPattern.includes("{MODEL}")) &&
-      !modCode
-    ) {
-      throw new Error(
-        "O padrão de etiqueta usa {MODELO}, mas não há código curto (label_code) definido no modelo.",
-      );
-    }
-
-    const year = String(new Date().getFullYear());
-    const replaced = resolvedPattern
-      .replaceAll("{PREFIXO}", prefix)
-      .replaceAll("{PREFIX}", prefix)
-      .replaceAll("{CAT}", catCode ?? "")
-      .replaceAll("{CATEGORIA}", catCode ?? "")
-      .replaceAll("{MODELO}", modCode ?? "")
-      .replaceAll("{MODEL}", modCode ?? "")
-      .replaceAll("{ANO}", year)
-      .replaceAll("{YYYY}", year)
-      .replaceAll("{YY}", year.slice(-2));
-
-    const key =
-      replaced
-        .replace(/\{SEQ:\d+\}/, "")
-        .replace(/^[-_./\s]+|[-_./\s]+$/g, "")
-        .toUpperCase() || "GLOBAL";
-
-    const current = this.counters.get(key) ?? 0;
+    const { pattern, counterKey, render } = await this.resolveMockScheme({
+      patternOverride: input.pattern,
+      prefixOverride: input.prefix,
+      categoryId: input.category_id,
+      modelId: input.model_id,
+      categoryCodeOverride: input.category_code_override,
+      modelCodeOverride: input.model_code_override,
+    });
+    const current = this.counters.get(counterKey) ?? 0;
     const nextSeq = current + 1;
-    const nextCode = replaced.replace(
-      /\{SEQ:\d+\}/,
-      String(nextSeq).padStart(seqWidth, "0"),
-    );
-
     return {
-      counter_key: key,
-      resolved_pattern: resolvedPattern,
+      counter_key: counterKey,
+      resolved_pattern: pattern,
       next_sequence: nextSeq,
-      next_code: nextCode,
+      next_code: render(nextSeq),
     };
   }
 }
